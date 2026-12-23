@@ -252,8 +252,18 @@ var errOtherVersion = errors.New("made for a different version of Brawlhalla")
 // diffSwf works out what a modded file changed.
 func diffSwf(base, mod *swf) (*patch, error) {
 	bi, mi := map[int]tag{}, map[int]tag{}
+	// pictures another mod has added to the player's file are not the game's
+	extra := map[int]bool{}
+	if looksModded(base) {
+		top := base.topShape()
+		for _, t := range base.tags {
+			if bitmapCodes[t.code] && t.id() > top {
+				extra[t.id()] = true
+			}
+		}
+	}
 	for _, t := range base.tags {
-		if defineCodes[t.code] {
+		if defineCodes[t.code] && !extra[t.id()] {
 			bi[t.id()] = t
 		}
 	}
@@ -308,15 +318,22 @@ func diffSwf(base, mod *swf) (*patch, error) {
 	return p, nil
 }
 
-// looksModded spots a file KIS has already written to: a bitmap straight
-// before a one-fill shape that shows it, with an id above every shape's.
-func looksModded(s *swf) bool {
+// topShape is the highest id that is not a picture's. KIS numbers the pictures
+// it adds from above there.
+func (s *swf) topShape() int {
 	top := 0
 	for _, t := range s.tags {
 		if defineCodes[t.code] && !bitmapCodes[t.code] && t.id() > top {
 			top = t.id()
 		}
 	}
+	return top
+}
+
+// looksModded spots a file KIS has already written to: a bitmap straight
+// before a one-fill shape that shows it, with an id above every shape's.
+func looksModded(s *swf) bool {
+	top := s.topShape()
 	for i, t := range s.tags[:len(s.tags)-1] {
 		if t.code != 36 || t.id() <= top {
 			continue
@@ -332,28 +349,82 @@ func looksModded(s *swf) bool {
 	return false
 }
 
-// retarget points a patch at this version of the file. A shape the update left
-// alone keeps its id or is found by its contents; one it redrew is dropped.
+// bounds is the box a shape is drawn in.
+func (t tag) bounds() (x0, x1, y0, y1 float64) {
+	r := &bitReader{b: t.body, p: 2}
+	n := r.ub(5)
+	s := func() float64 {
+		v := r.ub(n)
+		if n > 0 && v >= 1<<(n-1) {
+			v -= 1 << n
+		}
+		return float64(v)
+	}
+	return s(), s(), s(), s()
+}
+
+// alike says whether two shapes sit in much the same place at much the same
+// size. A mod changes how a shape looks and leaves it where it was, so this
+// tells a shape someone else has modded from an unrelated one.
+func alike(a, b tag) bool {
+	ax0, ax1, ay0, ay1 := a.bounds()
+	bx0, bx1, by0, by1 := b.bounds()
+	area := func(x0, x1, y0, y1 float64) float64 { return max(0, x1-x0) * max(0, y1-y0) }
+	in := area(max(ax0, bx0), min(ax1, bx1), max(ay0, by0), min(ay1, by1))
+	all := area(ax0, ax1, ay0, ay1) + area(bx0, bx1, by0, by1) - in
+	return all <= 0 || in/all > .35
+}
+
+// retarget points a patch at the file as it is now. A shape that is unchanged
+// is found by its contents, even if an update renumbered it. One that another
+// mod or an update has redrawn is replaced, as long as it is still the same
+// shape. Anything else is left alone and counted.
 func (p *patch) retarget(base *swf) (map[int]change, int) {
-	byID, byHash := map[int]hash16{}, map[hash16][]int{}
+	byID, byHash := map[int]tag{}, map[hash16][]int{}
 	for _, t := range base.tags {
 		if shapeVer[t.code] > 0 || bitmapCodes[t.code] {
+			byID[t.id()] = t
 			h := tagHash(t)
-			byID[t.id()] = h
 			byHash[h] = append(byHash[h], t.id())
 		}
 	}
-	out, lost := map[int]change{}, 0
+	out := map[int]change{}
+	var rest []change
+	good := 0
 	for _, c := range p.changes {
-		if h, ok := byID[c.id]; ok && h == c.base {
+		t, ok := byID[c.id]
+		if ok && tagHash(t) == c.base {
 			out[c.id] = c
+			good++
 		} else if ids := byHash[c.base]; len(ids) == 1 {
 			out[ids[0]] = c
+			good++
 		} else {
-			lost++
+			rest = append(rest, c)
 		}
 	}
-	return out, lost
+	var odd []change
+	for _, c := range rest {
+		t, ok := byID[c.id]
+		if _, taken := out[c.id]; !ok || taken || (shapeVer[t.code] > 0) != (shapeVer[c.code] > 0) {
+			continue
+		}
+		if shapeVer[c.code] == 0 || alike(t, tag{code: c.code, body: c.body}) {
+			out[c.id] = c
+			good++
+		} else {
+			odd = append(odd, c)
+		}
+	}
+	// In a file someone has modded, if nearly everything else lines up, the odd
+	// ones out are shapes that mod resized. In a clean one they are the game's
+	// own redrawing, and stay.
+	if len(odd) > 0 && good*10 >= len(p.changes)*8 && looksModded(base) {
+		for _, c := range odd {
+			out[c.id] = c
+		}
+	}
+	return out, len(p.changes) - len(out)
 }
 
 // buildSwf writes the base file with the given changes in it.

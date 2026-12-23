@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 var alwaysElevate string // set at build time to test the administrator path
 

@@ -221,14 +221,19 @@ func TestGameUpdate(t *testing.T) {
 			orig = x
 		}
 	}
-	nb := append(append([]byte(nil), orig.body...), 0)
+	// moved well away, so it is no longer the same shape
+	nb := append([]byte(nil), orig.body...)
+	n := nb[2] >> 3
+	for i := range nb[3 : 3+n/2] {
+		nb[3+i] = 0
+	}
 	fresh, _ := buildSwf(s, map[int]change{redrawn: {id: redrawn, code: orig.code, body: nb}})
 	writeFile(filepath.Join(g, "SFX_1.swf"), fresh)
 	if !e.updated() {
 		t.Fatal("missed the update")
 	}
 	r := on(t, e, a)
-	if len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "redrew 1 of the") {
+	if len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "different in this version") {
 		t.Fatal(r)
 	}
 	on(t, e)
@@ -265,14 +270,72 @@ func TestCrashHalfway(t *testing.T) {
 	}
 }
 
-func TestHandModdedGame(t *testing.T) {
-	e, g := setup(t)
-	writeFile(filepath.Join(g, "SFX_1.swf"), out(t, "Dreamland/SFX_1 (Dreamland).swf"))
-	_, _, err := e.Import([]dropped{{"SFX_1.swf", out(t, "REDWHITEBLUE/SFX_1.swf")}})
-	if err == nil || !strings.Contains(err.Error(), "Verify integrity") {
-		t.Fatal(err)
+// The player already has someone else's mod in the file.
+func TestReplacesOldMod(t *testing.T) {
+	vanB := must(t, "Brawlhalla/SFX_1.swf")
+	van, _ := parseSwf(vanB)
+	for _, old := range []string{"Dreamland/SFX_1 (Dreamland).swf", "SFX_1 (Crimson Scroll, Dash Jump Animations).swf", "Cyan/SFX_1.swf"} {
+		for _, how := range []string{"kmod", "raw"} {
+			maker, _ := setup(t)
+			id := add(t, maker, dropped{"Red/SFX_1.swf", out(t, "Red/SFX_1.swf")})
+			pk, _ := maker.mods[id].pack()
+
+			e, g := setup(t)
+			writeFile(filepath.Join(g, "SFX_1.swf"), out(t, old))
+			before := snap(t, g)
+			in := dropped{"red.kmod", pk}
+			if how == "raw" {
+				in = dropped{"Red/SFX_1.swf", out(t, "Red/SFX_1.swf")}
+			}
+			id = add(t, e, in)
+			r := on(t, e, id)
+			if len(r.Failed) > 0 || r.Files != 1 {
+				t.Fatal(old, how, r)
+			}
+			b, _ := os.ReadFile(filepath.Join(g, "SFX_1.swf"))
+			s, err := parseSwf(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[int]tag{}
+			for _, x := range s.tags {
+				if defineCodes[x.code] {
+					got[x.id()] = x
+				}
+			}
+			p, _ := maker.mods[slug("Red")].patch("SFX_1.swf")
+			for _, c := range p.changes {
+				if x := got[c.id]; x.code != c.code || !bytes.Equal(x.body, c.body) {
+					t.Fatal(old, how, "shape still shows the old mod", c.id)
+				}
+			}
+			on(t, e, id) // again, from our own install
+			on(t, e)
+			if d := diff(before, snap(t, g)); len(d) > 0 {
+				t.Fatal(old, how, "not put back", d)
+			}
+			// Steam verify while it is on: the clean file becomes the original
+			on(t, e, id)
+			writeFile(filepath.Join(g, "SFX_1.swf"), vanB)
+			on(t, e, id)
+			on(t, e)
+			b, _ = os.ReadFile(filepath.Join(g, "SFX_1.swf"))
+			if !bytes.Equal(b, vanB) {
+				t.Fatal("verify did not stick")
+			}
+			t.Log(old, how, len(r.Notes))
+		}
 	}
-	t.Log(err)
+	_ = van
+	// a file that only shares its name must not be scribbled on
+	w, _ := parseSwf(must(t, "Brawlhalla/Gfx_Weapons_Sets.swf"))
+	m, _ := parseSwf(out(t, "Red/SFX_1.swf"))
+	p, _ := diffSwf(van, m)
+	if ch, lost := p.retarget(w); len(ch) > lost {
+		t.Fatal("matched an unrelated file", len(ch), lost)
+	} else {
+		t.Log("unrelated file:", len(ch), "matched", lost, "left alone")
+	}
 }
 
 func TestShareAndCatalogue(t *testing.T) {

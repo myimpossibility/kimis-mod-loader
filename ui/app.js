@@ -292,7 +292,7 @@ function drawFoot() {
   $("clean").hidden = !st.installed; $("play").hidden = !st.game;
   if (!st.game) s.replaceChildren(el("b", { textContent: "Brawlhalla was not found" }), el("button", { className: "quiet", textContent: "Choose its folder", onclick: folder }));
   else if (st.updated) s.replaceChildren(el("b", { textContent: "Brawlhalla has updated" }), "The update replaced some of your mods.");
-  else s.replaceChildren(el("b", { textContent: st.applied ? many(st.applied, "mod") + " in the game" : "The game is clean" }), n ? "Changes are waiting." : st.applied ? "Only you can see them." : "");
+  else s.replaceChildren(el("b", { textContent: st.applied ? many(st.applied, "mod") + " in the game" : "No mods applied" }), n ? "Changes are waiting." : st.applied ? "Only you can see them." : "");
 }
 function folder() {
   form("Where is Brawlhalla?", "In Steam, right-click Brawlhalla, choose Manage, then Browse local files. Copy the address of the folder that opens.",
@@ -433,7 +433,7 @@ const apply = clean => guard(() => working(clean ? "Putting the game's own files
   say([...r.failed, ...r.notes]);
 }));
 $("apply").onclick = apply(false);
-$("clean").onclick = () => ask("Take all mods out?", "Every file goes back to Brawlhalla's own. Your mods stay here, so you can apply them again later.", "Take them out", () => { apply(true)(); });
+$("clean").onclick = () => ask("Take all mods out?", "Every file goes back to how it was before the loader changed it. Your mods stay here, so you can apply them again later.", "Take them out", () => { apply(true)(); });
 $("play").onclick = guard(() => api("play", {}));
 $("tabSky").onclick = () => show("sky");
 $("tabCat").onclick = () => show("cat");

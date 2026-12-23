@@ -417,9 +417,6 @@ func (e *Engine) readRaw(label string, fs []dropped, head *Mod, given map[string
 			fail(f.path, err)
 			continue
 		}
-		if looksModded(bs) {
-			return nil, nil, nil, dirtyErr(to)
-		}
 		ms, err := parseSwf(f.data)
 		if err != nil {
 			fail(f.path, err)

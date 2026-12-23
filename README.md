@@ -17,7 +17,7 @@ Go 1.22 or newer, no other dependencies. The icon and version come from `rsrc_wi
 | `swf.go` | finds which shapes a mod changed, combines mods, writes the `.swf` |
 | `swz.go` | stage archive: finds the key, reads, swaps single stages, writes |
 | `mod.go` | the `.kmod` format, importing, the library |
-| `engine.go` | keeping originals, applying, restoring, noticing game updates |
+| `engine.go` | keeping originals, applying (also over older mods), restoring, noticing game updates |
 | `catalogue.go` | the online catalogue, and the Share button |
 | `main.go` | the local server and window |
 | `platform_windows.go` | finding Steam, the administrator prompt, opening the window |

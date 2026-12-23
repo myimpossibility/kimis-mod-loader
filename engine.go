@@ -2,8 +2,10 @@ package main
 
 // Installing. The rules that keep a player's game safe:
 //
-//   - The game's own copy of a file is kept before it is first replaced, and
-//     every install is built from that copy, never from last week's mod.
+//   - Whatever a file was before the loader touched it is kept, and every
+//     install is built from that copy, never from the loader's own last one.
+//     If the player already had a mod in there, that is what is kept: new mods
+//     go over it, and taking them out brings it back.
 //   - Each file put into the game is remembered by its contents. If the game's
 //     copy is no longer one of ours, Steam has replaced it, so the new one is
 //     the original and the old kept copy is thrown away. That is what makes a
@@ -182,10 +184,6 @@ func (e *Engine) vanillaStages() ([][]byte, uint32, error) {
 	return s, k, nil
 }
 
-func dirtyErr(rel string) error {
-	return fmt.Errorf("%s already has a mod in it that this loader did not install. In Steam, right-click Brawlhalla > Properties > Installed Files > Verify integrity, then try again", path.Base(rel))
-}
-
 // ---- switching ----
 
 func (e *Engine) without(id string) []string {
@@ -266,6 +264,9 @@ func (e *Engine) meets(order []string) []Meet {
 
 // ---- applying ----
 
+// oldMod marks a note that a file already had a mod in it.
+const oldMod = "old:"
+
 type op struct {
 	Rel    string `json:"rel"`
 	Src    string `json:"src"` // empty means take the file away
@@ -337,6 +338,7 @@ func (e *Engine) Apply(order []string) (*Report, error) {
 	defer os.RemoveAll(stage)
 	pl := plan{Game: e.st.Game}
 	keep := map[string]bool{}
+	var over []string // files that had someone else's mod in them
 	keys := make([]string, 0, len(wants))
 	for k := range wants {
 		keys = append(keys, k)
@@ -349,7 +351,13 @@ func (e *Engine) Apply(order []string) (*Report, error) {
 			return nil, err
 		}
 		out, notes, err := e.build(w.rel, van, exists, w.mods)
-		rep.Notes = append(rep.Notes, notes...)
+		for _, n := range notes {
+			if f, ok := strings.CutPrefix(n, oldMod); ok {
+				over = append(over, f)
+			} else {
+				rep.Notes = append(rep.Notes, n)
+			}
+		}
 		if err != nil {
 			rep.Failed = append(rep.Failed, err.Error())
 			continue
@@ -384,6 +392,9 @@ func (e *Engine) Apply(order []string) (*Report, error) {
 			return nil, err
 		}
 		pl.Ops = append(pl.Ops, o)
+	}
+	if len(over) > 0 {
+		rep.Notes = append(rep.Notes, "Your game already had older mods in "+strings.Join(over, ", ")+". These went in over them. Taking your mods out brings the older ones back. To clear those too, verify integrity in Steam.")
 	}
 	// anything installed before that is no longer wanted goes back
 	for rel, in := range e.st.Installed {
@@ -515,8 +526,10 @@ func (e *Engine) build(rel string, van []byte, exists bool, mods []*Mod) ([]byte
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", file, err)
 		}
-		if looksModded(s) {
-			return nil, nil, dirtyErr(rel)
+		if in := e.st.Installed[rel]; in == nil || in.Van != sum(van) {
+			if looksModded(s) {
+				notes = append(notes, oldMod+file)
+			}
 		}
 		all := map[int]change{}
 		for _, m := range mods {
@@ -530,7 +543,7 @@ func (e *Engine) build(rel string, van []byte, exists bool, mods []*Mod) ([]byte
 				}
 				ch, lost := p.retarget(s)
 				if lost > 0 {
-					notes = append(notes, fmt.Sprintf("%s: a game update redrew %d of the %d shapes it changes in %s, so those were left alone.", m.Name, lost, len(p.changes), file))
+					notes = append(notes, fmt.Sprintf("%s: %d of the %d shapes it changes in %s are different in this version of the game, so those were left alone.", m.Name, lost, len(p.changes), file))
 				}
 				for id, c := range ch {
 					all[id] = c
