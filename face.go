@@ -9,9 +9,38 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
+
+// faceSet goes up when faces are chosen in a new way. Set 2: mods of the same
+// kind are all shown by the same animation, so they can be told apart at a glance.
+const faceSet = 2
+
+var shownBy = map[string]string{"Dashes": "Wall Slip Jump Dust", "Dodges & chasedodges": "Dodge", "Hit effects": "Hit: Explosion"}
+
+var ownFace = regexp.MustCompile(`^faces/\d\.webp$`)
+
+// freshen asks for new faces where the old way of choosing gave a mod a
+// different one from the rest of its kind. A face someone picked is kept.
+func (m *Mod) freshen() {
+	p := m.about()
+	if len(p) != 1 || shownBy[p[0]] == "" || m.Preview != "" {
+		return
+	}
+	old := func(set int, f []Face) bool {
+		return set < faceSet && len(f) > 0 && f[0].Name != shownBy[p[0]] && ownFace.MatchString(f[0].File)
+	}
+	if len(m.Colors) == 0 && old(m.FaceSet, m.Faces) {
+		m.Faced = false
+	}
+	for i := range m.Colors {
+		if c := &m.Colors[i]; old(c.FaceSet, c.Faces) {
+			c.Faced = false
+		}
+	}
+}
 
 // Art gives one game file as it looks with only this mod in it, and which
 // shapes the mod changed.

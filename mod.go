@@ -77,7 +77,9 @@ type Mod struct {
 	Stages     []Stage   `json:"stages"`
 	Preview    string    `json:"preview,omitempty"`
 	Faces      []Face    `json:"faces"`
-	Faced      bool      `json:"faced"` // faces have been made, even if there were none to make
+	FaceSet    int       `json:"faceSet,omitempty"` // which way of choosing faces made them
+	Unnamed    bool      `json:"unnamed,omitempty"` // the player has yet to name it
+	Faced      bool      `json:"faced"`             // faces have been made, even if there were none to make
 	Colors     []Color   `json:"colors,omitempty"`
 	Color      string    `json:"color,omitempty"` // the one in use, when the mod comes in several
 
@@ -119,6 +121,8 @@ func safeRel(p string) error {
 	return errors.New("not something a mod can replace")
 }
 
+var copied = regexp.MustCompile(`(?i)^(.*?\S)\s*-\s*copy(\s*\(\d+\))?(\.\w+)$`)
+var numberOnly = regexp.MustCompile(`^\d*$`)
 var variant = regexp.MustCompile(`^(.*?\w)\s*\(([^()]*)\)(\.\w+)$`)
 
 // homeOf works out where in the game a dropped file belongs, whatever folder it
@@ -129,8 +133,14 @@ func homeOf(p string) (string, string) {
 	base, label := seg[len(seg)-1], ""
 	ext := strings.ToLower(path.Ext(base))
 	if ext == ".swf" || ext == ".swz" {
+		if m := copied.FindStringSubmatch(base); m != nil {
+			base, label = m[1]+m[3], "#copy"+m[2]
+		}
 		if m := variant.FindStringSubmatch(base); m != nil {
 			base, label = m[1]+m[3], strings.TrimSpace(m[2])
+			if numberOnly.MatchString(label) { // a browser's "SFX_1 (3).swf", not a name
+				label = "#" + label
+			}
 		}
 	}
 	if ext == ".swf" {
@@ -230,35 +240,63 @@ func (e *Engine) Import(files []dropped) ([]string, []string, error) {
 	var added, notes []string
 	var loose []dropped
 	var firstErr error
-	try := func(label string, fs []dropped) {
-		m, n, err := e.importOne(label, fs)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			} else {
-				notes = append(notes, label+": "+err.Error())
+	fail := func(what string, err error) {
+		if firstErr == nil {
+			firstErr = err
+		} else {
+			if what != "" {
+				what += ": "
 			}
+			notes = append(notes, what+err.Error())
+		}
+	}
+	keep := func(m *Mod, out map[string][]byte, named bool, n []string) {
+		if id := e.place(m, named, out); id != "" {
+			added = append(added, id)
+			return
+		}
+		if err := e.saveMod(m, out); err != nil {
+			fail(m.Name, err)
 			return
 		}
 		added = append(added, m.ID)
 		notes = append(notes, n...)
 	}
-	// one mod in several colors looks like several copies of the same file
 	split := func(label string, fs []dropped) {
-		sets, rest := colorSets(label, fs)
-		for _, c := range sets {
-			m, n, err := e.importColors(c)
-			if err != nil {
-				if firstErr == nil {
-					firstErr = err
+		for _, f := range fs {
+			if path.Base(f.path) == "mod.json" { // it says for itself what it is
+				m, n, err := e.importOne(label, fs)
+				if err != nil {
+					fail(label, err)
+					return
 				}
+				added = append(added, m.ID)
+				notes = append(notes, n...)
+				return
+			}
+		}
+		bs := bundles(fs)
+		if len(bs) == 0 {
+			fail(label, errors.New("nothing in there replaces a Brawlhalla file"))
+		}
+		for _, b := range bs {
+			if !b.named && label != "" && len(bs) == 1 {
+				b.name, b.named = label, true
+			}
+			var m *Mod
+			var out map[string][]byte
+			var n []string
+			var err error
+			if b.colors != nil {
+				m, out, n, err = e.importColors(b)
+			} else {
+				m, out, n, err = e.readRaw(b.files, &Mod{Name: b.name}, nil)
+			}
+			if err != nil {
+				fail(b.name, err)
 				continue
 			}
-			added = append(added, m.ID)
-			notes = append(notes, n...)
-		}
-		if len(rest) > 0 {
-			try(label, rest)
+			keep(m, out, b.named, n)
 		}
 	}
 	for _, f := range files {
@@ -277,11 +315,7 @@ func (e *Engine) Import(files []dropped) ([]string, []string, error) {
 		}
 	}
 	if len(loose) > 0 {
-		label := ""
-		if s := strings.Split(strings.Trim(loose[0].path, "/"), "/"); len(s) > 1 {
-			label = s[0]
-		}
-		split(label, loose)
+		split("", loose)
 	}
 	if len(added) == 0 && firstErr != nil {
 		return nil, nil, firstErr
@@ -330,15 +364,21 @@ func (e *Engine) importOne(label string, fs []dropped) (*Mod, []string, error) {
 		json.Unmarshal(head.Stages, &given)
 	}
 
-	m, out, notes, err := e.readRaw(label, fs, &Mod{Name: head.Name, Note: head.Note, Author: head.Author, Made: head.Made}, given)
+	m, out, notes, err := e.readRaw(fs, &Mod{Name: head.Name, Note: head.Note, Author: head.Author, Made: head.Made}, given)
 	if err != nil {
 		return nil, nil, err
+	}
+	if m.Name == "" {
+		m.Name = clip(label, 48)
+	}
+	if id := e.place(m, m.Name != "", out); id != "" {
+		return e.mods[id], notes, nil
 	}
 	return m, notes, e.saveMod(m, out)
 }
 
 // readRaw compares a pile of game files with the game's own and keeps what differs.
-func (e *Engine) readRaw(label string, fs []dropped, head *Mod, given map[string]string) (*Mod, map[string][]byte, []string, error) {
+func (e *Engine) readRaw(fs []dropped, head *Mod, given map[string]string) (*Mod, map[string][]byte, []string, error) {
 	if e.st.Game == "" {
 		return nil, nil, nil, errors.New("find your Brawlhalla folder first, so this can be compared with the game's own files")
 	}
@@ -349,7 +389,7 @@ func (e *Engine) readRaw(label string, fs []dropped, head *Mod, given map[string
 	out := map[string][]byte{}
 	from := map[string]string{} // target -> the dropped file it came from
 	seen := map[string]string{}
-	var notes, labels []string
+	var notes []string
 	var firstErr error
 	skipped := 0
 	fail := func(p string, err error) {
@@ -369,7 +409,7 @@ func (e *Engine) readRaw(label string, fs []dropped, head *Mod, given map[string
 		if len(f.data) > maxFile {
 			return nil, nil, nil, errors.New("too big to be a Brawlhalla mod")
 		}
-		to, lab := homeOf(f.path)
+		to, _ := homeOf(f.path)
 		if to == "" || safeRel(to) != nil {
 			if x := strings.ToLower(path.Ext(f.path)); (x == ".swf" || x == ".swz" || x == ".png" || x == ".jpg") && f.path != preview.path {
 				skipped++
@@ -386,9 +426,6 @@ func (e *Engine) readRaw(label string, fs []dropped, head *Mod, given map[string
 			continue
 		}
 		seen[k], from[k] = sum(f.data), f.path
-		if lab != "" {
-			labels = append(labels, lab)
-		}
 		if k == strings.ToLower(dynamic) {
 			if err := e.importStages(m, out, f.data, given); err != nil {
 				fail(f.path, err)
@@ -443,18 +480,6 @@ func (e *Engine) readRaw(label string, fs []dropped, head *Mod, given map[string
 		notes = append(notes, fmt.Sprintf("Left out %d file(s) that have no place in the game.", skipped))
 	}
 	m.Name = clip(head.Name, 48)
-	if m.Name == "" && label == "" && len(labels) > 0 {
-		m.Name = clip(labels[0], 48)
-	}
-	if m.Name == "" {
-		m.Name = clip(label, 48)
-	}
-	if m.Name == "" {
-		for _, p := range from {
-			m.Name = clip(strings.TrimSuffix(path.Base(p), path.Ext(p)), 48)
-		}
-	}
-	m.ID = slug(m.Name)
 	if preview.data != nil {
 		m.Preview = "preview" + strings.ToLower(path.Ext(preview.path))
 		out[m.Preview] = preview.data
@@ -685,6 +710,7 @@ func (e *Engine) loadMods() error {
 			continue
 		}
 		m.dir, m.keys = dir, map[string]map[string]bool{}
+		m.freshen()
 		m.wear(e.st.Colors[m.ID])
 		add := func(p, k string) {
 			p = strings.ToLower(p)

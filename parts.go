@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-var partOrder = []string{"Dashes", "Dodges & chasedodges", "Hit animations", "KO effects", "Weapons", "Signatures", "Skins", "Maps", "Menus", "Other"}
+var partOrder = []string{"Dashes", "Dodges & chasedodges", "Hit effects", "KO effects", "Weapons", "Signatures", "Skins", "Maps", "Menus", "Other"}
 
 var weaponNames = map[string]bool{"axe": true, "boots": true, "bow": true, "cannon": true, "chakram": true, "fists": true, "greatsword": true, "hammer": true,
 	"katar": true, "lance": true, "orb": true, "pistols": true, "scythe": true, "spear": true, "sword": true, "unarmed": true}
@@ -27,7 +27,7 @@ func partOf(p string) string {
 	case b == "bones_ahsoka": // the game keeps every legend's dodges in here
 		return "Dodges & chasedodges"
 	case b == "sfx_hitreacts":
-		return "Hit animations"
+		return "Hit effects"
 	case strings.HasPrefix(b, "sfx_ko"), b == "bones_ko":
 		return "KO effects"
 	case strings.HasPrefix(b, "gfx_weapons"):

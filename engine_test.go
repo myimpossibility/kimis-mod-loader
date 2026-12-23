@@ -637,14 +637,10 @@ func TestColors(t *testing.T) {
 	if s := e.mods[id]; s.Name != "Set" || len(s.Colors) != 4 || len(s.Patches) != 2 {
 		t.Fatalf("%+v", s)
 	}
-	// still refuses a muddle
-	if _, _, err := e.Import([]dropped{{"X/SFX_1.swf", out(t, "Red/SFX_1.swf")}, {"X/SFX_1 (Blue).swf", out(t, "Cyan/SFX_1.swf")}, {"X/Gfx_Weapons_Sets.swf", out(t, "Red/Gfx_Weapons_Sets.swf")}}); err == nil {
-		t.Fatal("took a muddle")
-	}
 }
 
 func TestParts(t *testing.T) {
-	for p, want := range map[string]string{"SFX_1.swf": "Dashes", "SFX_HitReacts.swf": "Hit animations", "bones/Bones_Ahsoka.swf": "Dodges & chasedodges", "Gfx_Weapons_Sets.swf": "Weapons",
+	for p, want := range map[string]string{"SFX_1.swf": "Dashes", "SFX_HitReacts.swf": "Hit effects", "bones/Bones_Ahsoka.swf": "Dodges & chasedodges", "Gfx_Weapons_Sets.swf": "Weapons",
 		"bones/Bones_Sword.swf": "Weapons", "SFX_KO.swf": "KO effects", "SFX_Pistols.swf": "Signatures", "Gfx_Egyptian.swf": "Skins", "mapArt/Brawlhaven/x.png": "Maps", "Dynamic.swz": "Maps", "UI_1.swf": "Menus"} {
 		if g := partOf(p); g != want {
 			t.Error(p, g, want)
@@ -660,5 +656,87 @@ func TestParts(t *testing.T) {
 	}
 	if _, err := e.Original("../state.json"); err == nil {
 		t.Fatal("read outside the game")
+	}
+}
+
+// Every mod for the same game file, dropped in at once.
+func TestManyAtOnce(t *testing.T) {
+	e, g := setup(t)
+	before := snap(t, g)
+	red, cy, spot, kan := out(t, "Red/SFX_1.swf"), out(t, "Cyan/SFX_1.swf"), out(t, "Dreamland/SFX_1 (Dreamland).swf"), out(t, "SFX_1 (Crimson Scroll, Dash Jump Animations).swf")
+	name := func(ids []string) (o []string) {
+		for _, id := range ids {
+			n := e.mods[id].Name
+			if e.mods[id].Unnamed {
+				n += "?"
+			}
+			o = append(o, n)
+		}
+		return
+	}
+	in := func(want string, fs ...dropped) []string {
+		t.Helper()
+		ids, notes, err := e.Import(fs)
+		if err != nil {
+			t.Fatal(err, notes)
+		}
+		if g := strings.Join(name(ids), "|"); g != want {
+			t.Fatalf("got %q want %q", g, want)
+		}
+		return ids
+	}
+	in("The Spot|Neon Kanji, Dash Jump Animations|Dreamland", dropped{"SFX_1 (The Spot).swf", spot}, dropped{"SFX_1 (Neon Kanji, Dash Jump Animations).swf", kan}, dropped{"Bones_Ahsoka (Dreamland).swf", out(t, "Dreamland/Bones_Ahsoka.swf")})
+	// no name: each is kept apart and waits to be given one
+	a := in("Dashes?", dropped{"SFX_1.swf", red})
+	b := in("Dashes 2?", dropped{"SFX_1.swf", cy})
+	in("Dashes?", dropped{"SFX_1.swf", red}) // the very same one again
+	in("Dashes 3?|Dashes 4?", dropped{"SFX_1 (3).swf", spot}, dropped{"SFX_1 - Copy.swf", kan})
+	if len(e.mods) != 7 {
+		t.Fatal(len(e.mods))
+	}
+	// a file for a mod that is there already, but another part of it
+	in("Dreamland, Dashes", dropped{"SFX_1 (Dreamland).swf", spot})
+	// folders, each a mod; colors still fold together
+	in("Set A|Set B", dropped{"All/Set A/SFX_1.swf", red}, dropped{"All/Set A/bones/Bones_Ahsoka.swf", out(t, "Red/bones/Bones_Ahsoka.swf")}, dropped{"All/Set B/SFX_1.swf", cy})
+	in("Dash|Galaxy Dash", dropped{"SFX_1 (Red Dash).swf", red}, dropped{"SFX_1 (Light Blue Dash).swf", cy}, dropped{"SFX_1 (Galaxy Dash).swf", spot})
+	if c := e.mods["dash"].Colors; len(c) != 2 {
+		t.Fatal(c)
+	}
+	// renaming, while it is on and in the game
+	for _, id := range []string{a[0], b[0]} {
+		if err := e.Toggle(id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	on(t, e, e.st.Order...)
+	id, err := e.Rename(b[0], "Ocean Dashes")
+	if err != nil || id != "ocean-dashes" || e.mods[b[0]] != nil || e.mods[id].Unnamed || !has(e.st.Order, id) || !has(e.st.Applied, id) {
+		t.Fatal(id, err, e.st.Order, e.st.Applied)
+	}
+	if _, err := e.Rename(id, "the spot"); err == nil {
+		t.Fatal("two mods with one name")
+	}
+	if _, err := e.Rename(id, "  "); err == nil {
+		t.Fatal("no name")
+	}
+	on(t, e, e.st.Order...)
+	on(t, e)
+	if d := diff(before, snap(t, g)); len(d) > 0 {
+		t.Fatal(d)
+	}
+}
+
+func TestFreshFaces(t *testing.T) {
+	m := &Mod{Patches: []Patched{{"SFX_1.swf", 5}}, Faced: true, Faces: []Face{{File: "faces/0.webp", Name: "Jump Dust"}}}
+	if m.freshen(); m.Faced {
+		t.Fatal("kept an odd face")
+	}
+	m.setFaces(m.Faces)
+	if m.freshen(); !m.Faced {
+		t.Fatal("asks for ever")
+	}
+	m = &Mod{Patches: []Patched{{"SFX_1.swf", 5}}, Faced: true, Faces: []Face{{File: "faces/0a1b2c3d4e5f.webp", Name: "Jump Dust"}}}
+	if m.freshen(); !m.Faced {
+		t.Fatal("threw away a chosen face")
 	}
 }

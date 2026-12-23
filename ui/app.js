@@ -99,11 +99,13 @@ const listed = l => l.map((p, i) => i ? p.toLowerCase().replace("ko ", "KO ") : 
 /* Buttons that narrow either view to one kind of mod. */
 function drawFilter() {
   const from = view === "sky" ? st.mods : cat?.mods || [], n = p => from.filter(m => m.parts?.includes(p)).length;
-  const have = (st.partOrder || []).filter(n);
+  // the main kinds always have their place; the rest appear when there is one
+  const have = (st.partOrder || []).filter((p, i) => i < 5 || p === "Maps" || n(p));
   if (part !== "All" && !have.includes(part)) part = "All";
-  $("filter").hidden = from.length < 2 || have.length < 2;
-  $("filter").replaceChildren(...["All", ...have].map(p => {
+  $("filter").hidden = !from.length;
+  $("filter").replaceChildren(...[...have, "All"].map(p => {
     const b = el("button", { onclick: () => { part = p; drawFilter(); view === "sky" ? drawSky() : drawCat(); $("filter").querySelector("[aria-pressed=true]")?.focus(); } }, p, el("small", { textContent: p === "All" ? from.length : n(p) }));
+    if (p !== "All" && !n(p)) b.className = "none";
     b.setAttribute("aria-pressed", p === part); return b;
   }));
 }
@@ -134,9 +136,10 @@ function swatches(name, list, now, pick) {
   return box;
 }
 const paint1 = guard(async (m, color) => {
-  const inside = document.activeElement?.closest?.("#panel");
+  const inside = document.activeElement?.closest?.("#panel"), tile = !inside && document.activeElement?.closest?.(".mod");
   await api("color", { id: m.id, color });
   await load();
+  if (tile) document.querySelector(`.mod[data-id="${CSS.escape(m.id)}"] [role=radio][aria-checked=true]`)?.focus();
   if (inside) document.querySelector('#panel [role=radio][aria-checked=true]')?.focus();
 });
 
@@ -173,8 +176,10 @@ function drawSky() {
     const over = m.on && loses(m.id).length;
     const sub = el("div", { className: "sub" }, m.colors ? `${m.color}, 1 of ${m.colors.length} colors` : m.parts.length > 1 ? listed(m.parts) : many(m.stars.length, "file"));
     if (over) sub.append(", ", el("em", { textContent: "partly covered" }));
+    const dots = m.colors && swatches(m.name, m.colors, m.color, c => paint1(m, c));
+    if (m.unnamed) sub.replaceChildren(el("button", { className: "nameit", textContent: "Give it a name", onclick: () => rename(m) }));
     const d = el("div", { className: "mod" + (m.on ? " on" : "") + (m.id === sel ? " sel" : "") },
-      pick, el("div", { className: "tag" }, el("b", { textContent: m.name, title: m.name }), toggle(m)), sub);
+      pick, el("div", { className: "tag" }, el("b", { textContent: m.name, title: m.name }), toggle(m)), sub, dots);
     d.dataset.id = m.id;
     d.style.setProperty("--dy", Math.round(rng(m.id + "y")() * 26) + "px");
     return d;
@@ -271,6 +276,7 @@ function drawPanel() {
     })));
   }
   kids.push(el("div", { className: "acts" },
+    el("button", { className: "quiet", textContent: "Rename", onclick: () => rename(m) }),
     el("button", { className: "quiet", textContent: "Share", onclick: () => share(m) }),
     el("button", { className: "quiet", textContent: "Delete", onclick: () => m.applied
       ? say(`${m.name} is still in the game. Switch it off, apply, then delete it.`)
@@ -360,17 +366,29 @@ function drawCat() {
 const bring = guard(async files => {
   files = files.filter(f => !/(^|\/)(desktop\.ini|\.DS_Store|Thumbs\.db)$/i.test(f.path));
   if (!files.length) return;
-  await working("Reading the mod…", async () => {
+  let ids = [];
+  await working(files.length > 1 ? "Reading your mods…" : "Reading the mod…", async () => {
     const d = new FormData();
     for (const f of files) { d.append("path", f.path); d.append("file", f.file); }
     const r = await api("import", d, true);
+    ids = [...new Set(r.ids)];
     await load();
-    for (const id of r.ids) if (!mod(id).on) await api("toggle", { id, on: "1" });
-    sel = r.ids[0]; view !== "sky" && show("sky");
+    let off = 0;
+    for (const id of ids) if (!mod(id).on) {
+      await api("toggle", { id, on: "1" });
+      if (ids.length < 2) continue;
+      // several at once: leave off any that would cover one already on
+      st = await api("state");
+      if (st.meets.some(x => x.b === id && x.count)) { await api("toggle", { id, on: "0" }); off++; }
+    }
+    sel = ids.length === 1 ? ids[0] : null;
+    if (view !== "sky") show("sky"); else { part = "All"; }
     await load();
-    document.querySelector(".mod.sel")?.scrollIntoView({ block: "center" });
-    say(r.notes || []);
+    document.querySelector(`.mod[data-id="${CSS.escape(ids[0])}"]`)?.scrollIntoView({ block: "center" });
+    say([ids.length > 1 && `Added ${ids.length} mods.` + (off ? ` ${off} ${off === 1 ? "is" : "are"} switched off, because ${off === 1 ? "it changes" : "they change"} the same things as another one.` : ""), ...(r.notes || [])]);
   });
+  const no = ids.filter(i => mod(i)?.unnamed);
+  if (no.length) rename(mod(no[0]), no.slice(1));
 });
 async function walk(entry, at = "") {
   if (entry.isFile) return [{ path: at + entry.name, file: await new Promise((y, n) => entry.file(y, n)) }];
@@ -410,6 +428,21 @@ function form(title, text, fields, yes, act, extra) {
   d.replaceChildren(f); d.showModal();
 }
 const ask = (t, x, yes, act) => form(t, x, [], yes, act);
+/* Naming one mod, or several that came in without a name, one after another. */
+function rename(m, rest = []) {
+  const kind = m.parts.length === 1 ? m.parts[0].toLowerCase() : "mod";
+  const pic = m.faces?.length ? el("div", { className: "who" }, clipOf(m, 0)) : "";
+  form(m.unnamed ? "What is this mod called?" : "Rename " + m.name, m.unnamed ? `${kind === "mod" ? "It" : m.parts[0] + ". It"} came without a name. Put one in brackets, like SFX_1 (The Spot).swf, and it is picked up by itself.` : "This changes its name in your loader.",
+    [["name", "Name", m.unnamed ? "" : m.name, 0, 48]], "Save name", async v => {
+      const r = await api("rename", { id: m.id, name: v.name });
+      if (sel === m.id) sel = r.id;
+      await load();
+      const next = rest.map(mod).find(x => x?.unnamed);
+      if (next) setTimeout(() => rename(next, rest.filter(i => i !== next.id)), 0);
+    }, pic);
+  $("dlg").querySelector("input").required = true;
+}
+
 function share(m) {
   const file = el("input", { type: "file", accept: ".png,.jpg,.jpeg,.gif" });
   form("Share " + m.name, "This makes one .kmod file to send to people, and adds it to the catalogue folder on this computer. How it was made in KIS is never included.",

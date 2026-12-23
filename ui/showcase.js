@@ -24,7 +24,7 @@ function filesOf(m) {
 function clipName(raw, part) {
   let s = nameOf(raw.replace(/^a_nojump/i, "a_").replace(/_(Gold)?Skyforged?$/, (m, g) => g ? "_Gold" : ""));
   if (part === "Weapons") s = s.replace(/^Weapon (?=.)/, "");
-  if (part === "Hit animations") s = s.replace(/^Hit: ?(React )?/, "").replace(/^Hit React (?=.)/, "Hit ").replace(/^Attack Special (.+?) ?Hit React/, "$1");
+  if (part === "Hit effects") s = s.replace(/^Hit: ?(React )?/, "").replace(/^Hit React (?=.)/, "Hit ").replace(/^Attack Special (.+?) ?Hit React/, "$1");
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 

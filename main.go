@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 var alwaysElevate string // set at build time to test the administrator path
 
@@ -330,6 +330,10 @@ func (s *server) routes() http.Handler {
 	})
 	post("/api/color", func(_ *http.Request, in map[string]string) (any, error) {
 		return 1, s.e.SetColor(in["id"], in["color"])
+	})
+	post("/api/rename", func(_ *http.Request, in map[string]string) (any, error) {
+		id, err := s.e.Rename(in["id"], in["name"])
+		return map[string]string{"id": id}, err
 	})
 	post("/api/remove", func(_ *http.Request, in map[string]string) (any, error) { return 1, s.e.Remove(in["id"]) })
 	post("/api/apply", func(_ *http.Request, in map[string]string) (any, error) {

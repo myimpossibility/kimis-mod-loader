@@ -53,7 +53,12 @@ const fit = (b, X, Y, W, H, most = 1e9) => {
 const webp = c => new Promise(y => c.toBlob(y, "image/webp", .84));
 const pause = () => new Promise(r => setTimeout(r, 0));
 
+/* The animation each kind of mod is known by, so that all dash mods show the
+   same move and only the art differs. */
+const KNOWN_BY = { "sfx_1.swf": "a_WallSlipJumpDustFX3", "bones_ahsoka.swf": "a_DodgeFX", "sfx_hitreacts.swf": "a_HitReactExplosion01" };
+
 async function facesOfSwf(m, path) {
+  const star = KNOWN_BY[path.split("/").pop().toLowerCase()];
   const res = await fetch(`/api/art?id=${m.id}&color=${encodeURIComponent(m.color || "")}&path=${encodeURIComponent(path)}`);
   if (!res.ok) return [];
   const changed = new Set(JSON.parse(res.headers.get("X-Changed"))), D = await openArt(await res.arrayBuffer());
@@ -65,7 +70,7 @@ async function facesOfSwf(m, path) {
   const out = [], used = new Set(), stems = new Set();
   const moving = all.filter(a => a.L > 4 && a.part > .4)
     .map(a => ({ ...a, score: a.part * Math.log2(2 + a.mine.length) * Math.min(1.6, .7 + a.L / 24) * (/dash|jump|dodge|swoosh|hitreact|KO|attack/i.test(a.name) ? 1.35 : 1) }))
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => (b.name === star) - (a.name === star) || b.score - a.score);
   let tried = 0;
   for (const a of moving) {
     if (out.length >= 5 || tried > 24) break;
@@ -86,7 +91,7 @@ async function facesOfSwf(m, path) {
     const one = canvas(FW, FH), h = one.getContext("2d"), view = fit(b, 14, 14, FW - 28, FH - 28, .16);
     const full = Math.min(1, b.ink * view.a ** 2 / (FW * FH) * 3.2);   // how much of the picture it fills at its peak
     frames.forEach((T, i) => { h.clearRect(0, 0, FW, FH); paint(h, D, a.id, T, view, cache); g.drawImage(one, i % cols * FW, Math.floor(i / cols) * FH); });
-    out.push({ score: a.score * (.25 + full) + 1, rest: b.inks.indexOf(b.ink) - from, name: nameOf(a.name), w: FW, h: FH, n: frames.length, cols, fps: 24 / step, cv: strip });
+    out.push({ score: a.name === star ? 8 : Math.min(7.9, a.score * (.25 + full) + 1), rest: b.inks.indexOf(b.ink) - from, name: nameOf(a.name), w: FW, h: FH, n: frames.length, cols, fps: 24 / step, cv: strip });
     a.mine.forEach(s => used.add(s)); stems.add(stem);
     await pause();
   }
