@@ -17,14 +17,18 @@
   <h1>Kimi's Mod Loader</h1>
   <nav aria-label="Views">
     <button id="tabSky" aria-current="page">My mods</button>
+    <button id="tabSets">Loadouts</button>
     <button id="tabCat">Catalogue</button>
   </nav>
+  <button id="news" class="line" hidden></button>
+  <button id="prefs" class="quiet">Settings</button>
   <button id="add" class="line">Add mods</button>
 </header>
 <div id="notice" role="status" hidden></div>
 <div id="filter" role="group" aria-label="Kind of mod" hidden></div>
 <main>
   <section id="sky" aria-label="My mods"><svg id="links" aria-hidden="true"></svg><div id="field"></div></section>
+  <section id="sets" aria-label="Loadouts" hidden></section>
   <section id="cat" aria-label="Catalogue" hidden></section>
 </main>
 <aside id="panel" aria-label="Mod details" hidden></aside>
@@ -41,6 +45,7 @@
 <script src="reader.js"></script>
 <script src="faces.js"></script>
 <script src="showcase.js"></script>
+<script src="loadouts.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -22,10 +22,15 @@ Go 1.22 or newer, no other dependencies. The icon and version come from `rsrc_wi
 | `main.go` | the local server and window |
 | `platform_windows.go` | finding Steam, the administrator prompt, opening the window |
 | `colors.go` | one mod in several colors: spotting them, choosing one |
+| `loadout.go` | parts left out of a mod, and saved loadouts |
+| `link.go` | `kimismods://get/<id>?color=<name>` links from websites; catalogue mods only |
+| `update.go` | the loader replacing itself with a newer version |
+| `watch.go` | noticing game updates, putting mods back, the optional background copy |
 | `parts.go` | what each game file is called: SFX_1 is Dashes, and so on |
 | `ui/showcase.js` | every animation in a mod, file by file, beside the original |
 | `face.go` | keeping the pictures a mod is shown by |
 | `ui/faces.js` | drawing those pictures from the mod's own art, and playing them |
+| `ui/loadouts.js` | the Loadouts tab, settings, and the update dialog |
 | `ui/reader.js` | the reading half of KIS's `core.js`, copied |
 | `ui/` | the interface |
 
@@ -33,6 +38,14 @@ Go 1.22 or newer, no other dependencies. The icon and version come from `rsrc_wi
 
 Share writes to `Documents\Kimis Mod Loader`: `catalogue.json`, `mods\`, `previews\`.
 Put those three in a public repository. The address is `defaultCatalogue` in `catalogue.go`.
+
+## Publishing a new version of the loader
+
+Raise `version` in `main.go` and the numbers in `winres/app.rc`, build, then put the program and a `loader.json` next to `catalogue.json`:
+
+    {"kml":"loader","version":"0.7.1","url":"loader/Kimis-Mod-Loader.exe","sha256":"…","size":8982528,"notes":["What is new"]}
+
+Every open loader (0.7.0 or newer) then offers it. The download has to match `sha256` and answer `--check` with that version before it replaces anything.
 
 ## Sound
 

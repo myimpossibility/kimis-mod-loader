@@ -45,6 +45,7 @@ type Stage struct {
 type Face struct {
 	File string  `json:"file"`
 	Name string  `json:"name"`
+	Part string  `json:"part,omitempty"` // the kind of file it was drawn from
 	W    int     `json:"w"`
 	H    int     `json:"h"`
 	N    int     `json:"n"`

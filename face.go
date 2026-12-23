@@ -16,7 +16,8 @@ import (
 
 // faceSet goes up when faces are chosen in a new way. Set 2: mods of the same
 // kind are all shown by the same animation, so they can be told apart at a glance.
-const faceSet = 2
+// Set 3: a full set's faces say which part each one shows.
+const faceSet = 3
 
 var shownBy = map[string]string{"Dashes": "Wall Slip Jump Dust", "Dodges & chasedodges": "Dodge", "Hit effects": "Hit: Explosion"}
 
@@ -26,11 +27,14 @@ var ownFace = regexp.MustCompile(`^faces/\d\.webp$`)
 // different one from the rest of its kind. A face someone picked is kept.
 func (m *Mod) freshen() {
 	p := m.about()
-	if len(p) != 1 || shownBy[p[0]] == "" || m.Preview != "" {
+	if m.Preview != "" || (len(p) == 1 && shownBy[p[0]] == "") {
 		return
 	}
 	old := func(set int, f []Face) bool {
-		return set < faceSet && len(f) > 0 && f[0].Name != shownBy[p[0]] && ownFace.MatchString(f[0].File)
+		if len(p) > 1 {
+			return set < faceSet && len(f) > 0 && f[0].Part == "" && ownFace.MatchString(f[0].File)
+		}
+		return set < 2 && len(f) > 0 && f[0].Name != shownBy[p[0]] && ownFace.MatchString(f[0].File)
 	}
 	if len(m.Colors) == 0 && old(m.FaceSet, m.Faces) {
 		m.Faced = false

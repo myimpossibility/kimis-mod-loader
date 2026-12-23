@@ -93,7 +93,7 @@ func TestInstallCombineRestore(t *testing.T) {
 		t.Fatal("names", e.mods[a].Name, e.mods[b].Name, e.mods[b].Preview)
 	}
 	r := on(t, e, a, b)
-	t.Logf("%+v %+v", r, e.meets([]string{a, b}))
+	t.Logf("%+v %+v", r, e.meets([]string{a, b}, nil))
 	if len(r.Failed) > 0 || r.Files != 5 {
 		t.Fatal(r)
 	}
@@ -175,7 +175,7 @@ func TestStages(t *testing.T) {
 	if !e.mods[a].layout() || e.mods[b].layout() {
 		t.Fatal("layout badge", e.mods[a].layout(), e.mods[b].layout())
 	}
-	if m := e.meets([]string{a, b}); len(m) != 1 || m[0].Count != 0 {
+	if m := e.meets([]string{a, b}, nil); len(m) != 1 || m[0].Count != 0 {
 		t.Fatal(m)
 	}
 	r := on(t, e, a, b)
@@ -478,7 +478,7 @@ func TestTrueMix(t *testing.T) {
 	}
 	fb, _ = buildSwf(van, cb)
 	a, b := add(t, e, dropped{"A/SFX_1.swf", fa}), add(t, e, dropped{"B/SFX_1.swf", fb})
-	if m := e.meets([]string{a, b}); len(m) != 1 || m[0].Count != 0 {
+	if m := e.meets([]string{a, b}, nil); len(m) != 1 || m[0].Count != 0 {
 		t.Fatal(m)
 	}
 	on(t, e, a, b)
@@ -565,7 +565,7 @@ func TestColors(t *testing.T) {
 	if m == nil || m.Name != "Skyforged Weapons" || len(m.Colors) != 4 || m.Color != "Red" || m.Colors[3].Name != "Black" {
 		t.Fatalf("%+v", ids)
 	}
-	if ms := e.meets(ids); len(ms) != 0 {
+	if ms := e.meets(ids, nil); len(ms) != 0 {
 		t.Fatal(ms)
 	}
 	if err := e.SetColor(m.ID, "Cyan"); err != nil {

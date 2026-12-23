@@ -160,8 +160,8 @@ async function makeFaces(m) {
   }
   const most = m.most || 8;
   const sets = [];
-  for (const p of m.patches) { try { sets.push(await facesOfSwf(m, p.path)); } catch (e) { console.warn(p.path, e); } }
-  try { const f = await facesOfPictures(m); if (f.length) sets.push(f); } catch (e) { console.warn(e); }
+  for (const p of m.patches) { try { const part = m.stars?.find(s => s.path === p.path)?.part; sets.push((await facesOfSwf(m, p.path)).map(f => ({ ...f, part }))); } catch (e) { console.warn(p.path, e); } }
+  try { const f = await facesOfPictures(m); if (f.length) sets.push(f.map(x => ({ ...x, part: "Maps" }))); } catch (e) { console.warn(e); }
   sets.forEach(s => s.sort((a, b) => b.score - a.score));
   sets.sort((a, b) => (b[0]?.score || 0) - (a[0]?.score || 0));
   const pick = [];                                        // the best of each file, then the seconds

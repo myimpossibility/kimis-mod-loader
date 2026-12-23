@@ -450,19 +450,7 @@ func (e *Engine) Rename(id, name string) (string, error) {
 			m.saveMeta()
 			return "", errors.New("the mod's folder is in use. Try again in a moment")
 		}
-		for _, l := range [][]string{e.st.Order, e.st.Applied} {
-			for i := range l {
-				if l[i] == id {
-					l[i] = to
-				}
-			}
-		}
-		for _, x := range []map[string]string{e.st.Colors, e.st.Wore} {
-			if c, ok := x[id]; ok {
-				x[to] = c
-				delete(x, id)
-			}
-		}
+		e.st.renamed(id, to)
 		if err := e.save(); err != nil {
 			return "", err
 		}

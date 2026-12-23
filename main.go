@@ -8,20 +8,25 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"mime"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
-const version = "0.6.0"
+const version = "0.7.0"
+
+const mainName = "KimisModLoader"
 
 var alwaysElevate string // set at build time to test the administrator path
 
@@ -39,8 +44,42 @@ func main() {
 		writeFile(filepath.Join(os.Args[2], "result.json"), b)
 		return
 	}
-	if !onlyOne() {
-		fatal("Kimi's Mod Loader is already open.")
+	if len(os.Args) == 3 && os.Args[1] == "--check" { // an update asking whether it runs here
+		if _, err := fs.Stat(ui, "ui/index.html"); err == nil {
+			os.WriteFile(os.Args[2], []byte(version), 0o644)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--watch" {
+		watch()
+		return
+	}
+	var link *Link
+	if len(os.Args) == 2 && isLink(os.Args[1]) {
+		l, err := parseLink(os.Args[1])
+		if err != nil {
+			fatal(sentence(err.Error()) + ".")
+		}
+		link = l
+	}
+	// after an update, the new version takes over the window that is open
+	resume := strings.SplitN(os.Getenv("KML_RESUME"), "|", 2)
+	os.Unsetenv("KML_RESUME")
+	first, _ := claim(mainName)
+	for i := 0; !first && len(resume) == 2 && i < 100; i++ {
+		time.Sleep(150 * time.Millisecond)
+		first, _ = claim(mainName)
+	}
+	if !first {
+		s := ""
+		if link != nil {
+			s = os.Args[1]
+		}
+		if handOver(s) != nil {
+			fatal("Kimi's Mod Loader is already open.")
+		}
+		raise()
+		return
 	}
 	e, err := openEngine(dataDir())
 	if err != nil {
@@ -50,15 +89,43 @@ func main() {
 	if p := os.Getenv("KML_PORT"); p != "" {
 		addr = "127.0.0.1:" + p
 	}
-	l, err := net.Listen("tcp", addr)
+	var l net.Listener
+	if len(resume) == 2 && strings.HasPrefix(resume[0], "127.0.0.1:") {
+		for i := 0; i < 40; i++ {
+			if l, err = net.Listen("tcp", resume[0]); err == nil {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
+	took := l != nil
+	if !took {
+		l, err = net.Listen("tcp", addr)
+	}
 	if err != nil {
 		fatal("Kimi's Mod Loader could not start.\n\n" + err.Error())
 	}
 	k := make([]byte, 16)
 	rand.Read(k)
 	key := hex.EncodeToString(k)
-	s := &server{e: e, key: key, host: l.Addr().String()}
+	if took {
+		key = resume[1]
+	}
+	s := &server{e: e, key: key, host: l.Addr().String(), link: link}
 	go http.Serve(l, s.routes())
+	leaveNote(s.host, key)
+	defer os.Remove(hereFile())
+	if exe, err := thisProgram(); err == nil {
+		go sweep(exe)
+		registerLinks(exe)
+		if watching() { // the program may have been moved since
+			setWatch(exe, true)
+		}
+	}
+	if took {
+		s.waitForClose()
+		return
+	}
 	if err := openWindow("http://" + s.host + "/?k=" + key); err != nil {
 		fatal("No browser could be opened.\n\n" + err.Error())
 	}
@@ -70,6 +137,17 @@ type server struct {
 	key, host string
 	open      atomic.Int32
 	busy      atomic.Int32
+
+	mu   sync.Mutex
+	link *Link        // one the page has yet to follow
+	news atomic.Int32 // goes up when the page should look again
+}
+
+func sentence(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // The program ends when its window does. A page keeps one request open for as
@@ -92,12 +170,8 @@ func (s *server) waitForClose() {
 func reply(w http.ResponseWriter, v any, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
-		msg := err.Error()
-		if msg != "" {
-			msg = strings.ToUpper(msg[:1]) + msg[1:]
-		}
 		w.WriteHeader(400)
-		json.NewEncoder(w).Encode(map[string]string{"error": msg})
+		json.NewEncoder(w).Encode(map[string]string{"error": sentence(err.Error())})
 		return
 	}
 	json.NewEncoder(w).Encode(v)
@@ -133,15 +207,30 @@ func (s *server) routes() http.Handler {
 		s.open.Add(1)
 		defer s.open.Add(-1)
 		w.Header().Set("Content-Type", "text/event-stream")
-		for {
-			if _, err := io.WriteString(w, ": here\n\n"); err != nil {
-				return
+		seen, was := s.news.Load(), s.replaced()
+		for i := 0; ; i++ {
+			msg := ""
+			if n := s.news.Load(); n != seen {
+				seen, msg = n, "data: look\n\n"
 			}
-			w.(http.Flusher).Flush()
+			if i%20 == 19 { // has Steam replaced anything?
+				if now := s.replaced(); now != was {
+					was, msg = now, "data: look\n\n"
+				}
+			}
+			if msg == "" && i%10 == 0 {
+				msg = ": here\n\n"
+			}
+			if msg != "" {
+				if _, err := io.WriteString(w, msg); err != nil {
+					return
+				}
+				w.(http.Flusher).Flush()
+			}
 			select {
 			case <-r.Context().Done():
 				return
-			case <-time.After(5 * time.Second):
+			case <-time.After(500 * time.Millisecond):
 			}
 		}
 	})
@@ -229,6 +318,80 @@ func (s *server) routes() http.Handler {
 			p = "files/" + p
 		}
 		http.ServeFile(w, r, m.at(p))
+	})
+	mux.HandleFunc("/api/pending", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		l := s.link
+		s.link = nil
+		s.mu.Unlock()
+		reply(w, map[string]any{"link": l}, nil)
+	})
+	mux.HandleFunc("/api/newest", func(w http.ResponseWriter, r *http.Request) {
+		n, err := s.e.checkUpdate()
+		reply(w, map[string]any{"update": n}, err)
+	})
+	post("/api/link", func(_ *http.Request, in map[string]string) (any, error) {
+		if in["link"] != "" {
+			l, err := parseLink(in["link"])
+			if err != nil {
+				return nil, err
+			}
+			s.mu.Lock()
+			s.link = l
+			s.mu.Unlock()
+			s.news.Add(1)
+		}
+		return 1, nil
+	})
+	post("/api/update", func(_ *http.Request, _ map[string]string) (any, error) {
+		n, err := s.e.checkUpdate()
+		if err != nil {
+			return nil, err
+		}
+		if n == nil {
+			return nil, errors.New("this is already the newest version")
+		}
+		exe, err := thisProgram()
+		if err != nil {
+			return nil, err
+		}
+		if err := installUpdate(n, exe); err != nil {
+			return nil, err
+		}
+		c := exec.Command(exe)
+		c.Env = append(os.Environ(), "KML_RESUME="+s.host+"|"+s.key)
+		if err := c.Start(); err != nil {
+			os.Remove(exe)
+			os.Rename(exe+".old", exe)
+			return nil, errors.New("the new version would not open, so the old one was kept")
+		}
+		go func() { // answer the page first
+			time.Sleep(600 * time.Millisecond)
+			s.e.mu.Lock() // and never leave in the middle of something
+			os.Exit(0)
+		}()
+		return n, nil
+	})
+	post("/api/part", func(_ *http.Request, in map[string]string) (any, error) {
+		return 1, s.e.SetPart(in["id"], in["part"], in["on"] == "1", in["swap"] == "1")
+	})
+	post("/api/loadout/save", func(_ *http.Request, in map[string]string) (any, error) {
+		return 1, s.e.SaveLoadout(in["name"], in["was"], in["keep"] == "1")
+	})
+	post("/api/loadout/use", func(_ *http.Request, in map[string]string) (any, error) {
+		gone, err := s.e.UseLoadout(in["name"])
+		return map[string]any{"gone": gone}, err
+	})
+	post("/api/loadout/delete", func(_ *http.Request, in map[string]string) (any, error) {
+		return 1, s.e.DeleteLoadout(in["name"])
+	})
+	post("/api/restore", func(_ *http.Request, _ map[string]string) (any, error) { return s.e.Restore() })
+	post("/api/watch", func(_ *http.Request, in map[string]string) (any, error) {
+		exe, err := thisProgram()
+		if err != nil {
+			return nil, err
+		}
+		return 1, setWatch(exe, in["on"] == "1")
 	})
 	post("/api/setfaces", func(r *http.Request, _ map[string]string) (any, error) {
 		if err := r.ParseMultipartForm(40 << 20); err != nil {
@@ -414,11 +577,32 @@ type modView struct {
 	Applied bool     `json:"applied"`
 	Stars   []star   `json:"stars"`
 	Parts   []string `json:"parts"`
+	Off     []string `json:"off"` // the parts left out
 }
 type star struct {
 	Path string `json:"path"`
 	N    int    `json:"n"`
 	Part string `json:"part"`
+}
+
+type loadoutView struct {
+	Name string   `json:"name"`
+	Now  bool     `json:"now"` // it is what is chosen at the moment
+	Mods []inLook `json:"mods"`
+}
+type inLook struct {
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Color string   `json:"color,omitempty"`
+	Parts []string `json:"parts"`
+	Gone  bool     `json:"gone,omitempty"`
+}
+
+// replaced says whether Steam has put its own files over any mod.
+func (s *server) replaced() bool {
+	s.e.mu.Lock()
+	defer s.e.mu.Unlock()
+	return s.e.updated()
 }
 
 func (s *server) state() any {
@@ -427,7 +611,7 @@ func (s *server) state() any {
 	defer e.mu.Unlock()
 	ms := []modView{}
 	for _, m := range e.mods {
-		v := modView{Mod: m, Kind: m.kind(), Layout: m.layout(), On: has(e.st.Order, m.ID), Applied: has(e.st.Applied, m.ID), Stars: []star{}, Parts: m.parts()}
+		v := modView{Mod: m, Kind: m.kind(), Layout: m.layout(), On: has(e.st.Order, m.ID), Applied: has(e.st.Applied, m.ID), Stars: []star{}, Parts: m.parts(), Off: append([]string{}, e.st.Off[m.ID]...)}
 		for _, p := range m.Patches {
 			v.Stars = append(v.Stars, star{p.Path, p.Shapes, partOf(p.Path)})
 		}
@@ -440,10 +624,10 @@ func (s *server) state() any {
 		ms = append(ms, v)
 	}
 	sort.Slice(ms, func(i, j int) bool { return strings.ToLower(ms[i].Name) < strings.ToLower(ms[j].Name) })
-	mt := e.meets(e.st.Order)
+	mt := e.meets(e.st.Order, e.st.Off)
 	changes := 0
 	for id := range e.mods {
-		if has(e.st.Order, id) != has(e.st.Applied, id) || (has(e.st.Applied, id) && e.st.Wore[id] != e.mods[id].Color) {
+		if has(e.st.Order, id) != has(e.st.Applied, id) || (has(e.st.Applied, id) && (e.st.Wore[id] != e.mods[id].Color || strings.Join(e.st.WoreOff[id], "|") != strings.Join(e.st.Off[id], "|"))) {
 			changes++
 		}
 	}
@@ -458,6 +642,23 @@ func (s *server) state() any {
 	if changes == 0 && (updated || e.st.Partial) {
 		changes = 1
 	}
-	return map[string]any{"version": version, "game": e.st.Game, "mods": ms, "meets": mt, "order": e.st.Order, "partOrder": partOrder, "quiet": e.st.Quiet,
+	now, ls := e.look(), []loadoutView{}
+	for _, l := range e.st.Loadouts {
+		v := loadoutView{Name: l.Name, Now: e.same(now, l.Look), Mods: []inLook{}}
+		for _, id := range l.Order {
+			x := inLook{ID: id, Name: l.Names[id], Color: l.Colors[id], Parts: []string{}, Gone: true}
+			if m := e.mods[id]; m != nil {
+				x.Name, x.Gone = m.Name, false
+				for _, p := range m.parts() {
+					if !has(l.Off[id], p) {
+						x.Parts = append(x.Parts, p)
+					}
+				}
+			}
+			v.Mods = append(v.Mods, x)
+		}
+		ls = append(ls, v)
+	}
+	return map[string]any{"loadouts": ls, "canWatch": canWatch, "watch": watching(), "version": version, "game": e.st.Game, "mods": ms, "meets": mt, "order": append([]string{}, e.st.Order...), "partOrder": partOrder, "quiet": e.st.Quiet,
 		"changes": changes, "updated": updated, "installed": len(e.st.Installed), "applied": len(e.st.Applied)}
 }

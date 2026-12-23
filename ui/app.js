@@ -98,6 +98,7 @@ let part = "All";
 const listed = l => l.map((p, i) => i ? p.toLowerCase().replace("ko ", "KO ") : p).join(", ");
 /* Buttons that narrow either view to one kind of mod. */
 function drawFilter() {
+  if (view === "sets") { $("filter").hidden = true; return; }
   const from = view === "sky" ? st.mods : cat?.mods || [], n = p => from.filter(m => m.parts?.includes(p)).length;
   // the main kinds always have their place; the rest appear when there is one
   const have = (st.partOrder || []).filter((p, i) => i < 5 || p === "Maps" || n(p));
@@ -174,7 +175,7 @@ function drawSky() {
     face ? pick.append(face) : !m.faced && making && pick.append(el("span", { className: "wait", textContent: "Drawing its face…" }));
     pick.setAttribute("aria-label", "Details of " + m.name);
     const over = m.on && loses(m.id).length;
-    const sub = el("div", { className: "sub" }, m.colors ? `${m.color}, 1 of ${m.colors.length} colors` : m.parts.length > 1 ? listed(m.parts) : many(m.stars.length, "file"));
+    const sub = el("div", { className: "sub" }, m.off.length ? listed(m.parts.filter(p => !m.off.includes(p))) + " only" : m.colors ? `${m.color}, 1 of ${m.colors.length} colors` : m.parts.length > 1 ? listed(m.parts) : many(m.stars.length, "file"));
     if (over) sub.append(", ", el("em", { textContent: "partly covered" }));
     const dots = m.colors && swatches(m.name, m.colors, m.color, c => paint1(m, c));
     if (m.unnamed) sub.replaceChildren(el("button", { className: "nameit", textContent: "Give it a name", onclick: () => rename(m) }));
@@ -269,7 +270,7 @@ function drawPanel() {
   kids.push(el("h3", { textContent: "What it changes" }));
   for (const part of m.parts) {
     const own = m.stars.filter(s => s.part === part);
-    kids.push(el("div", { className: "part" }, el("b", { textContent: part }), ...own.map(s => {
+    kids.push(el("div", { className: "part" }, el("div", { className: "phead" }, el("b", { textContent: part }), m.parts.length > 1 && partSwitch(m, part)), ...own.map(s => {
       const name = el("span", { textContent: short(s.path) }), n = el("span", { textContent: s.path.endsWith(".swf") ? many(s.n, "shape") : "" });
       return s.path.startsWith("Stage: ") ? el("div", { className: "file" }, name, n)
         : el("button", { className: "file", title: "Preview " + s.path, onclick: () => openShowcase(m, s.path) }, name, n);
@@ -307,6 +308,7 @@ async function load() {
   st = await api("state");
   if (sel && !mod(sel)) sel = null;
   drawFilter(); drawPanel(); drawSky(); drawFoot();
+  if (view === "sets") drawSets();
   if (view === "cat") drawCat();
   makeAll();
 }
@@ -315,9 +317,9 @@ async function load() {
 
 async function show(v) {
   view = v;
-  $("sky").hidden = v !== "sky"; $("cat").hidden = v !== "cat";
-  for (const [b, k] of [["tabSky", "sky"], ["tabCat", "cat"]]) v === k ? $(b).setAttribute("aria-current", "page") : $(b).removeAttribute("aria-current");
-  part = "All"; drawFilter(); drawPanel(); if (v === "sky") drawSky();
+  $("sky").hidden = v !== "sky"; $("sets").hidden = v !== "sets"; $("cat").hidden = v !== "cat";
+  for (const [b, k] of [["tabSky", "sky"], ["tabSets", "sets"], ["tabCat", "cat"]]) v === k ? $(b).setAttribute("aria-current", "page") : $(b).removeAttribute("aria-current");
+  part = "All"; drawFilter(); drawPanel(); if (v === "sky") drawSky(); if (v === "sets") drawSets();
   if (v !== "cat") return;
   if (!cat) $("cat").replaceChildren(el("div", { className: "empty" }, el("p", { textContent: "Looking for mods…" })));
   try { cat = await api("catalogue"); drawFilter(); drawCat(); }
@@ -340,13 +342,7 @@ function drawCat() {
     if (look && !l.preview) pic.append(reel(look, `/api/picture?id=${l.id}&color=${encodeURIComponent(wear || "")}`, "Preview of " + l.name));
     else l.preview ? pic.append(el("img", { src: "/api/picture?id=" + l.id, alt: "Preview of " + l.name, loading: "lazy", onerror: fallback })) : fallback();
     const btn = have && !old ? el("span", { className: "have", textContent: "In your mods" })
-      : el("button", { className: "line", textContent: old ? "Update" : "Get", onclick: guard(() => working(`Getting ${l.name}…`, async () => {
-        const r = await api("get", { id: l.id });
-        await load();
-        if (!mod(r.id).on) await flip(mod(r.id));
-        if (l.want && mod(r.id).colors?.some(c => c.name === l.want)) { await api("color", { id: r.id, color: l.want }); await load(); }
-        say(`${l.name} is ready. Press Apply to put it in the game.`);
-      })) });
+      : el("button", { className: "line", textContent: old ? "Update" : "Get", onclick: guard(async () => { await fetchMod(l); say(`${l.name} is ready. Press Apply to put it in the game.`); }) });
     btn.setAttribute("aria-label", `${btn.textContent}: ${l.name}`);
     const card = el("article", { className: "card" }, pic, el("div", { className: "row" },
       el("div", {}, el("b", { textContent: l.name }), el("small", { textContent: [l.author && "By " + l.author, l.parts?.length ? listed(l.parts) : l.kind, size(l.size)].filter(Boolean).join(", ") })), btn),
@@ -360,6 +356,38 @@ function drawCat() {
     return card;
   })));
 }
+
+/* Bring a mod in from the catalogue, switched on and in the color asked for. */
+const fetchMod = l => working(`Getting ${l.name}…`, async () => {
+  const have = mod(l.id);
+  const id = have && have.modVersion === l.version ? l.id : (await api("get", { id: l.id })).id;
+  await load();
+  if (!mod(id).on) await api("toggle", { id, on: "1" });
+  if (l.want && mod(id).colors?.some(c => c.name === l.want)) await api("color", { id, color: l.want });
+  await load();
+  return id;
+});
+
+/* A "Get" button on a website was pressed: show what it is and ask. */
+const follow = guard(async () => {
+  const { link } = await api("pending");
+  if (!link) return;
+  cat = cat?.mods?.length ? cat : await working("Finding that mod…", () => api("catalogue"));
+  const l = cat.mods.find(x => x.id === link.id);
+  if (!l) { say("That mod is not in the catalogue. It may have been taken down."); return; }
+  l.want = l.colors?.find(c => c.name.toLowerCase() === link.color.toLowerCase())?.name || l.colors?.[0].name;
+  const box = el("div", { className: "offer" });
+  const paint = () => {
+    const look = l.colors?.find(c => c.name === l.want)?.face || l.face;
+    box.replaceChildren(l.preview ? el("img", { src: "/api/picture?id=" + l.id, alt: "Preview of " + l.name })
+      : look ? reel(look, `/api/picture?id=${l.id}&color=${encodeURIComponent(l.want || "")}`, "Preview of " + l.name) : "",
+      l.colors ? el("div", { className: "wears mid" }, swatches(l.name, l.colors, l.want, c => { l.want = c; paint(); box.querySelector("[aria-checked=true]").focus(); }), el("span", { textContent: l.want })) : "",
+      el("button", { type: "button", className: "quiet", textContent: "Only add it to my mods", onclick: guard(async () => { $("dlg").close(); await fetchMod(l); show("sky"); say(`${l.name} is ready. Press Apply to put it in the game.`); }) }));
+  };
+  paint();
+  form(`Get ${l.name}?`, [l.author && "By " + l.author, l.parts?.length ? listed(l.parts) : l.kind, size(l.size)].filter(Boolean).join(", ") + ". You came here from a website link." + (l.layout ? " This one changes the stage itself, so it is not for online play." : ""),
+    [], "Put it in the game", async () => { setTimeout(guard(async () => { await fetchMod(l); show("sky"); chime(); apply(false)(); }), 0); }, box);
+});
 
 /* ---------------- adding ---------------- */
 
@@ -425,6 +453,7 @@ function form(title, text, fields, yes, act, extra) {
     try { await act(Object.fromEntries(new FormData(f))); d.close(); } catch (x) { err.textContent = x.message; }
   } }, el("h2", { textContent: title }), el("p", { textContent: text }), ...ins, extra, err,
     el("div", { className: "btns" }, el("button", { type: "button", className: "quiet", textContent: "Cancel", onclick: () => d.close() }), el("button", { className: "go", textContent: yes })));
+  if (d.open) d.close();
   d.replaceChildren(f); d.showModal();
 }
 const ask = (t, x, yes, act) => form(t, x, [], yes, act);
@@ -460,17 +489,30 @@ function share(m) {
 
 const apply = clean => guard(() => working(clean ? "Putting the game's own files back…" : "Putting your mods in the game…", async () => {
   let r;
+  const back = st.updated && !clean;
   try { r = await api("apply", clean ? { clean: "1" } : {}); } finally { await load(); }
-  say([...r.failed, ...r.notes]);
+  say([...r.failed, ...r.notes, back && st.canWatch && !st.watch && "Your mods are back in. The loader can offer this by itself after every Brawlhalla update, even while it is closed: turn that on in Settings."]);
 }));
 /* The sound that goes with Apply. */
 const wow = new Audio("apply.mp3");
 wow.preload = "auto"; wow.volume = .7;
-$("apply").onclick = () => { if (!st.quiet) { wow.currentTime = 0; wow.play().catch(() => { }); } apply(false)(); };
+const chime = () => { if (!st.quiet) { wow.currentTime = 0; wow.play().catch(() => { }); } };
+$("apply").onclick = () => { chime(); apply(false)(); };
 $("sound").onclick = guard(async () => { if (!st.quiet) wow.pause(); await api("quiet", { on: st.quiet ? "0" : "1" }); await load(); });
 $("clean").onclick = () => ask("Take all mods out?", "Every file goes back to how it was before the loader changed it. Your mods stay here, so you can apply them again later.", "Take them out", () => { apply(true)(); });
-$("play").onclick = guard(() => api("play", {}));
+/* An update may have come since the loader was opened: look before starting. */
+const start = () => api("play", {});
+$("play").onclick = guard(async () => {
+  await load();
+  if (!st.updated) return start();
+  form("Brawlhalla has updated", "The update took some of your mods out. Put them back before you play?", [], "Put them back and play", async () => {
+    const r = await working("Putting your mods back…", () => api("restore", {}));
+    await load(); say([...r.failed, ...r.notes]); await start();
+  }, el("button", { type: "button", className: "quiet", textContent: "Play without them", onclick: guard(async () => { $("dlg").close(); await start(); }) }));
+});
 $("tabSky").onclick = () => show("sky");
+$("tabSets").onclick = () => show("sets");
+$("prefs").onclick = prefs;
 $("tabCat").onclick = () => show("cat");
 addEventListener("keydown", e => { if (e.key === "Escape" && !$("dlg").open && sel) choose(null); });
 addEventListener("focus", guard(load));
@@ -496,5 +538,6 @@ function space() {
 }
 addEventListener("resize", () => { space(); links(); });
 space();
-new EventSource("/api/live");
-guard(load)().then(() => document.fonts.ready).then(links);
+new EventSource("/api/live").onmessage = guard(async () => { await load(); await follow(); });
+guard(load)().then(() => { follow(); lookForUpdate(); return document.fonts.ready; }).then(links);
+setInterval(lookForUpdate, 6 * 3600e3);

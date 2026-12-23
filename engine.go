@@ -39,7 +39,10 @@ type State struct {
 	Wore      map[string]string     `json:"wore,omitempty"`   // and which one is in the game
 	Installed map[string]*Installed `json:"installed"`
 	Catalogue string                `json:"catalogue,omitempty"`
-	Quiet     bool                  `json:"quiet,omitempty"` // no sound on Apply
+	Quiet     bool                  `json:"quiet,omitempty"`   // no sound on Apply
+	Off       map[string][]string   `json:"off,omitempty"`     // parts of a mod that are left out
+	WoreOff   map[string][]string   `json:"woreOff,omitempty"` // and which were, at the last Apply
+	Loadouts  []Loadout             `json:"loadouts,omitempty"`
 }
 type Engine struct {
 	mu   sync.Mutex
@@ -203,6 +206,9 @@ func (e *Engine) Toggle(id string, on bool) error {
 	if e.mods[id] == nil {
 		return errors.New("that mod is not in your library")
 	}
+	if !on || !has(e.st.Order, id) { // switching a mod on brings all of it
+		e.setOff(id, nil)
+	}
 	e.st.Order = e.without(id)
 	if on {
 		e.st.Order = append(e.st.Order, id)
@@ -220,6 +226,7 @@ func (e *Engine) Remove(id string) error {
 		return errors.New("it is still in the game. Switch it off and apply first")
 	}
 	e.st.Order = e.without(id)
+	e.setOff(id, nil)
 	if err := os.RemoveAll(e.modDir(id)); err != nil {
 		return err
 	}
@@ -236,7 +243,7 @@ type Meet struct {
 	Count int    `json:"count"` // how many things both change; 0 means both fit
 }
 
-func (e *Engine) meets(order []string) []Meet {
+func (e *Engine) meets(order []string, off map[string][]string) []Meet {
 	out := []Meet{}
 	for i, a := range order {
 		for _, b := range order[i+1:] {
@@ -246,7 +253,7 @@ func (e *Engine) meets(order []string) []Meet {
 			}
 			for p, ks := range x.keys {
 				o, ok := y.keys[p]
-				if !ok {
+				if !ok || !uses(off, a, p) || !uses(off, b, p) {
 					continue
 				}
 				n := 0
@@ -300,6 +307,9 @@ func (e *Engine) Apply(order []string) (*Report, error) {
 	if gameRunning() {
 		return nil, errors.New("close Brawlhalla first, then apply again")
 	}
+	if steamBusy(e.st.Game) {
+		return nil, errors.New("Steam is updating Brawlhalla right now. Wait for it to finish, then apply")
+	}
 	rep := &Report{Notes: []string{}, Failed: []string{}}
 	type want struct {
 		rel  string
@@ -314,6 +324,9 @@ func (e *Engine) Apply(order []string) (*Report, error) {
 		}
 		ids = append(ids, id)
 		add := func(p string) {
+			if !uses(e.st.Off, id, p) {
+				return
+			}
 			rel := e.locate(p)
 			k := strings.ToLower(rel)
 			if wants[k] == nil {
@@ -474,6 +487,12 @@ func (e *Engine) Apply(order []string) (*Report, error) {
 	for _, id := range ids {
 		if c := e.mods[id].Color; c != "" {
 			e.st.Wore[id] = c
+		}
+	}
+	e.st.WoreOff = map[string][]string{}
+	for _, id := range ids {
+		if o := e.st.Off[id]; len(o) > 0 {
+			e.st.WoreOff[id] = append([]string{}, o...)
 		}
 	}
 	e.st.Partial = len(rep.Failed) > 0
