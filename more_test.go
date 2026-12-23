@@ -1,13 +1,10 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -130,7 +127,7 @@ func TestRestoreAfterPatch(t *testing.T) {
 			pick(t, writeFile(filepath.Join(g, f), must(t, "Brawlhalla/"+f)))
 		}
 	}
-	if !e.updated() || glance(e.data) == nil || !glance(e.data).updated() {
+	if !e.updated() {
 		t.Fatal("not noticed")
 	}
 	pick(t, e.Toggle(flag, false))
@@ -148,7 +145,7 @@ func TestRestoreAfterPatch(t *testing.T) {
 func TestSteam(t *testing.T) {
 	d := t.TempDir()
 	g := filepath.Join(d, "common", "Brawlhalla")
-	if steamBusy(g) || !steamDone(g) {
+	if steamBusy(g) {
 		t.Fatal("not Steam's")
 	}
 	for _, c := range []struct {
@@ -156,7 +153,7 @@ func TestSteam(t *testing.T) {
 		busy, done bool
 	}{{"4", false, true}, {"6", false, false}, {"1026", false, false}, {"1048582", true, false}, {"518", false, false}, {"4194566", true, false}} {
 		os.WriteFile(filepath.Join(d, "appmanifest_291550.acf"), []byte("\"AppState\"\n{\n\t\"StateFlags\"\t\t\""+c.f+"\"\n}"), 0o644)
-		if steamBusy(g) != c.busy || steamDone(g) != c.done {
+		if steamBusy(g) != c.busy {
 			t.Fatal(c)
 		}
 	}
@@ -199,79 +196,26 @@ func TestNewer(t *testing.T) {
 	}
 }
 
-// A real swap: this program, built twice, the second time as a newer version.
-func TestSelfUpdate(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip()
-	}
+// A new version is announced, an old or damaged notice is not.
+func TestNotice(t *testing.T) {
 	e, _ := setup(t)
-	d := t.TempDir()
-	next := filepath.Join(d, "next")
-	src := t.TempDir()
-	if b, err := exec.Command("sh", "-c", "cp -r *.go go.mod ui '"+src+"' && cd '"+src+"' && rm -f *_test.go && sed -i 's/^const version = .*/const version = \"99.1.0\"/' main.go && go build -o '"+next+"' .").CombinedOutput(); err != nil {
-		t.Fatal(string(b))
-	}
-	good, _ := os.ReadFile(next)
-	serve, rel := good, Release{KML: "loader", Version: "99.1.0", URL: "x/Loader.exe", Sha256: sum(good)}
+	say := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/loader.json":
-			json.NewEncoder(w).Encode(rel)
-		case "/x/Loader.exe":
-			w.Write(serve)
-		default:
+		if r.URL.Path != "/loader.json" || say == "" {
 			w.WriteHeader(404)
+			return
 		}
+		w.Write([]byte(say))
 	}))
 	defer srv.Close()
 	e.st.Catalogue = srv.URL + "/catalogue.json"
-	exe := filepath.Join(d, "Loader.exe")
-	os.WriteFile(exe, []byte("old"), 0o755)
-	r, err := e.checkUpdate()
-	if err != nil || r == nil {
-		t.Fatal(r, err)
-	}
-	kept := func(why string) {
-		t.Helper()
-		if err := installUpdate(r, exe); err == nil {
-			t.Fatal("took it: " + why)
-		} else {
-			t.Log(why, "->", err)
+	for _, c := range []struct {
+		say      string
+		want, ok bool
+	}{{"", false, true}, {"{", false, false}, {`{"kml":"loader","version":"99.1.0","notes":["x"]}`, true, true}, {`{"kml":"loader","version":"` + version + `"}`, false, true}} {
+		say = c.say
+		if r, err := e.checkUpdate(); (r != nil) != c.want || (err == nil) != c.ok {
+			t.Fatal(c, r, err)
 		}
-		if b, _ := os.ReadFile(exe); string(b) != "old" {
-			t.Fatal("changed: " + why)
-		}
-		if fs, _ := os.ReadDir(d); len(fs) != 2 {
-			t.Fatal("left something behind", fs)
-		}
-	}
-	serve = append([]byte{}, good...)
-	serve[len(serve)/2] ^= 1
-	kept("altered download")
-	serve = []byte("not a program")
-	r.Sha256 = sum(serve)
-	kept("cannot run")
-	serve = []byte("#!/bin/sh\nexit 0\n")
-	r.Sha256 = sum(serve)
-	kept("does not answer")
-	serve, r.Sha256 = good, sum(good)
-	r.Version = "99.2.0"
-	kept("says another version")
-	r.Version = "99.1.0"
-	pick(t, installUpdate(r, exe))
-	if b, _ := os.ReadFile(exe); sum(b) != sum(good) {
-		t.Fatal("not in place")
-	}
-	if b, _ := os.ReadFile(exe + ".old"); string(b) != "old" {
-		t.Fatal("no way back")
-	}
-	rel.Version = version
-	if r, err := e.checkUpdate(); r != nil || err != nil {
-		t.Fatal("offered itself", r, err)
-	}
-	rel.Version, rel.URL = "99.1.0", "http://example.com/x.exe"
-	r, _ = e.checkUpdate()
-	if err := installUpdate(r, exe); err == nil {
-		t.Fatal("took it over plain http")
 	}
 }

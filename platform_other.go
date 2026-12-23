@@ -8,7 +8,6 @@ import (
 )
 
 const canElevate = false
-const canWatch = false
 
 func findGame() string                      { return os.Getenv("KML_GAME") }
 func gameRunning() bool                     { return false }
@@ -18,10 +17,6 @@ func shareDir() string                      { return os.Getenv("KML_DATA") + "/s
 func openWindow(url string) error           { println(url); return nil }
 func openPath(string) error                 { return nil }
 func fatal(msg string)                      { println(msg); os.Exit(1) }
-func claim(string) (bool, func())           { return true, func() {} }
+func claim(string) bool                     { return true }
 func raise()                                {}
 func registerLinks(string)                  {}
-func watching() bool                        { return false }
-func setWatch(string, bool) error           { return errors.New("not on Windows") }
-func askUser(string) bool                   { return false }
-func tellUser(string)                       {}

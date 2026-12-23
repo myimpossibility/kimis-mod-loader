@@ -17,7 +17,6 @@ import (
 )
 
 const canElevate = true
-const canWatch = true
 
 var (
 	shell32       = syscall.NewLazyDLL("shell32.dll")
@@ -26,17 +25,15 @@ var (
 	shellExecuteW = shell32.NewProc("ShellExecuteW")
 	messageBoxW   = user32.NewProc("MessageBoxW")
 	createMutexW  = kernel32.NewProc("CreateMutexW")
-	closeHandle   = kernel32.NewProc("CloseHandle")
 
 	findWindowW         = user32.NewProc("FindWindowW")
 	isIconic            = user32.NewProc("IsIconic")
 	showWindow          = user32.NewProc("ShowWindow")
 	setForegroundWindow = user32.NewProc("SetForegroundWindow")
 
-	advapi32           = syscall.NewLazyDLL("advapi32.dll")
-	regSetKeyValueW    = advapi32.NewProc("RegSetKeyValueW")
-	regGetValueW       = advapi32.NewProc("RegGetValueW")
-	regDeleteKeyValueW = advapi32.NewProc("RegDeleteKeyValueW")
+	advapi32        = syscall.NewLazyDLL("advapi32.dll")
+	regSetKeyValueW = advapi32.NewProc("RegSetKeyValueW")
+	regGetValueW    = advapi32.NewProc("RegGetValueW")
 )
 
 var pinned []*uint16 // Windows reads these after Go has stopped looking at them
@@ -183,15 +180,10 @@ func fatal(msg string) {
 	os.Exit(1)
 }
 
-// claim takes a name only one program at a time can hold. release lets it go.
-func claim(name string) (bool, func()) {
-	h, _, err := createMutexW.Call(0, 0, u(name))
-	free := func() { closeHandle.Call(h) }
-	if err == syscall.Errno(183) {
-		free() // a handle of our own would keep the name taken
-		return false, func() {}
-	}
-	return true, free
+// claim takes a name only one program at a time can hold, until it closes.
+func claim(name string) bool {
+	_, _, err := createMutexW.Call(0, 0, u(name))
+	return err != syscall.Errno(183)
 }
 
 // raise brings the open window to the front.
@@ -209,8 +201,6 @@ func raise() {
 const (
 	hkcu      = uintptr(0x80000001)
 	linkKey   = `Software\Classes\` + scheme
-	runKey    = `Software\Microsoft\Windows\CurrentVersion\Run`
-	runName   = "Kimis Mod Loader"
 	regString = 1
 )
 
@@ -245,29 +235,4 @@ func registerLinks(exe string) {
 	setReg(linkKey, "URL Protocol", "")
 	setReg(linkKey+`\DefaultIcon`, "", `"`+exe+`",0`)
 	setReg(linkKey+`\shell\open\command`, "", cmd)
-}
-
-func watching() bool { return getReg(runKey, runName) != "" }
-
-// setWatch starts the background copy with Windows, or stops it. A running one
-// sees that it is no longer wanted and closes by itself.
-func setWatch(exe string, on bool) error {
-	if !on {
-		if r, _, _ := regDeleteKeyValueW.Call(hkcu, u(runKey), u(runName)); r != 0 && r != 2 {
-			return errors.New("Windows would not change that")
-		}
-		return nil
-	}
-	if setReg(runKey, runName, `"`+exe+`" --watch`) != nil {
-		return errors.New("Windows would not change that")
-	}
-	return exec.Command(exe, "--watch").Start() // ends at once if one is there already
-}
-
-func askUser(msg string) bool {
-	r, _, _ := messageBoxW.Call(0, u(msg), u("Kimi's Mod Loader"), 0x4|0x20|0x10000|0x40000)
-	return r == 6
-}
-func tellUser(msg string) {
-	messageBoxW.Call(0, u(msg), u("Kimi's Mod Loader"), 0x40|0x10000|0x40000)
 }

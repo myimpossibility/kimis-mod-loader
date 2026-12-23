@@ -1,8 +1,8 @@
 1 ICON "icon.ico"
 1 24 "winres/app.manifest"
 1 VERSIONINFO
-FILEVERSION 0,7,1,0
-PRODUCTVERSION 0,7,1,0
+FILEVERSION 0,7,2,0
+PRODUCTVERSION 0,7,2,0
 BEGIN
  BLOCK "StringFileInfo" BEGIN BLOCK "040904B0" BEGIN
   VALUE "FileDescription", "Kimi's Mod Loader"
@@ -10,8 +10,8 @@ BEGIN
   VALUE "CompanyName", "@kimuraiq"
   VALUE "OriginalFilename", "Kimis Mod Loader.exe"
   VALUE "InternalName", "KimisModLoader"
-  VALUE "FileVersion", "0.7.1"
-  VALUE "ProductVersion", "0.7.1"
+  VALUE "FileVersion", "0.7.2"
+  VALUE "ProductVersion", "0.7.2"
  END END
  BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x409, 1200 END
 END

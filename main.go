@@ -8,14 +8,12 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"io/fs"
 	"mime"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "0.7.1"
+const version = "0.7.2"
 
 const mainName = "KimisModLoader"
 
@@ -44,16 +42,6 @@ func main() {
 		writeFile(filepath.Join(os.Args[2], "result.json"), b)
 		return
 	}
-	if len(os.Args) == 3 && os.Args[1] == "--check" { // an update asking whether it runs here
-		if _, err := fs.Stat(ui, "ui/index.html"); err == nil {
-			os.WriteFile(os.Args[2], []byte(version), 0o644)
-		}
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "--watch" {
-		watch()
-		return
-	}
 	var link *Link
 	if len(os.Args) == 2 && isLink(os.Args[1]) {
 		l, err := parseLink(os.Args[1])
@@ -62,14 +50,7 @@ func main() {
 		}
 		link = l
 	}
-	// after an update, the new version takes over the window that is open
-	resume := strings.SplitN(os.Getenv("KML_RESUME"), "|", 2)
-	os.Unsetenv("KML_RESUME")
-	first, _ := claim(mainName)
-	for i := 0; !first && len(resume) == 2 && i < 100; i++ {
-		time.Sleep(150 * time.Millisecond)
-		first, _ = claim(mainName)
-	}
+	first := claim(mainName)
 	if !first {
 		s := ""
 		if link != nil {
@@ -89,42 +70,19 @@ func main() {
 	if p := os.Getenv("KML_PORT"); p != "" {
 		addr = "127.0.0.1:" + p
 	}
-	var l net.Listener
-	if len(resume) == 2 && strings.HasPrefix(resume[0], "127.0.0.1:") {
-		for i := 0; i < 40; i++ {
-			if l, err = net.Listen("tcp", resume[0]); err == nil {
-				break
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-	}
-	took := l != nil
-	if !took {
-		l, err = net.Listen("tcp", addr)
-	}
+	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		fatal("Kimi's Mod Loader could not start.\n\n" + err.Error())
 	}
 	k := make([]byte, 16)
 	rand.Read(k)
 	key := hex.EncodeToString(k)
-	if took {
-		key = resume[1]
-	}
 	s := &server{e: e, key: key, host: l.Addr().String(), link: link}
 	go http.Serve(l, s.routes())
 	leaveNote(s.host, key)
 	defer os.Remove(hereFile())
-	if exe, err := thisProgram(); err == nil {
-		go sweep(exe)
+	if exe, err := os.Executable(); err == nil {
 		registerLinks(exe)
-		if watching() { // the program may have been moved since
-			setWatch(exe, true)
-		}
-	}
-	if took {
-		s.waitForClose()
-		return
 	}
 	if err := openWindow("http://" + s.host + "/?k=" + key); err != nil {
 		fatal("No browser could be opened.\n\n" + err.Error())
@@ -343,35 +301,7 @@ func (s *server) routes() http.Handler {
 		}
 		return 1, nil
 	})
-	post("/api/update", func(_ *http.Request, _ map[string]string) (any, error) {
-		n, err := s.e.checkUpdate()
-		if err != nil {
-			return nil, err
-		}
-		if n == nil {
-			return nil, errors.New("this is already the newest version")
-		}
-		exe, err := thisProgram()
-		if err != nil {
-			return nil, err
-		}
-		if err := installUpdate(n, exe); err != nil {
-			return nil, err
-		}
-		c := exec.Command(exe)
-		c.Env = append(os.Environ(), "KML_RESUME="+s.host+"|"+s.key)
-		if err := c.Start(); err != nil {
-			os.Remove(exe)
-			os.Rename(exe+".old", exe)
-			return nil, errors.New("the new version would not open, so the old one was kept")
-		}
-		go func() { // answer the page first
-			time.Sleep(600 * time.Millisecond)
-			s.e.mu.Lock() // and never leave in the middle of something
-			os.Exit(0)
-		}()
-		return n, nil
-	})
+	post("/api/update", func(_ *http.Request, _ map[string]string) (any, error) { return 1, openPath(downloadPage) })
 	post("/api/part", func(_ *http.Request, in map[string]string) (any, error) {
 		return 1, s.e.SetPart(in["id"], in["part"], in["on"] == "1", in["swap"] == "1")
 	})
@@ -386,13 +316,6 @@ func (s *server) routes() http.Handler {
 		return 1, s.e.DeleteLoadout(in["name"])
 	})
 	post("/api/restore", func(_ *http.Request, _ map[string]string) (any, error) { return s.e.Restore() })
-	post("/api/watch", func(_ *http.Request, in map[string]string) (any, error) {
-		exe, err := thisProgram()
-		if err != nil {
-			return nil, err
-		}
-		return 1, setWatch(exe, in["on"] == "1")
-	})
 	post("/api/setfaces", func(r *http.Request, _ map[string]string) (any, error) {
 		if err := r.ParseMultipartForm(40 << 20); err != nil {
 			return nil, err
@@ -659,6 +582,6 @@ func (s *server) state() any {
 		}
 		ls = append(ls, v)
 	}
-	return map[string]any{"loadouts": ls, "canWatch": canWatch, "watch": watching(), "version": version, "game": e.st.Game, "mods": ms, "meets": mt, "order": append([]string{}, e.st.Order...), "partOrder": partOrder, "quiet": e.st.Quiet,
+	return map[string]any{"loadouts": ls, "version": version, "game": e.st.Game, "mods": ms, "meets": mt, "order": append([]string{}, e.st.Order...), "partOrder": partOrder, "quiet": e.st.Quiet,
 		"changes": changes, "updated": updated, "installed": len(e.st.Installed), "applied": len(e.st.Applied)}
 }

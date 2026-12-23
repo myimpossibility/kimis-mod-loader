@@ -99,9 +99,6 @@ function prefs() {
   const d = $("dlg"), line = (title, text, act) => el("div", { className: "pref" }, el("div", {}, el("b", { textContent: title }), el("small", { textContent: text })), act);
   const err = el("p", { className: "err" }); err.setAttribute("role", "alert");
   const safe = f => async (...a) => { try { err.textContent = ""; await f(...a); } catch (x) { err.textContent = x.message; } };
-  const watch = el("button", { className: "sw" });
-  watch.setAttribute("role", "switch"); watch.setAttribute("aria-label", "Watch for Brawlhalla updates"); watch.setAttribute("aria-checked", st.watch);
-  watch.onclick = safe(async () => { await api("watch", { on: st.watch ? "0" : "1" }); await load(); watch.setAttribute("aria-checked", st.watch); });
   const said = "This is version " + st.version + ".";
   const ver = line("The loader itself", said, el("button", { className: "line", textContent: "Check for updates", onclick: safe(async e => {
     const b = e.target, note = ver.querySelector("small"); b.disabled = true; note.textContent = "Looking…";
@@ -110,7 +107,6 @@ function prefs() {
   }) }));
   if (d.open) d.close();
   d.replaceChildren(el("div", { className: "prefs" }, el("h2", { textContent: "Settings" }),
-    st.canWatch && line("Watch for Brawlhalla updates", "Starts quietly with Windows. When an update takes your mods out, it offers to put them back, even while the loader is closed.", watch),
     line("Brawlhalla folder", st.game || "Not found yet", el("button", { className: "line", textContent: "Change", onclick: folder })), ver, err,
     el("div", { className: "btns" }, el("button", { className: "quiet", textContent: "Close", onclick: () => d.close() }))));
   d.showModal();
@@ -124,16 +120,7 @@ async function lookForUpdate(asked) {
 }
 function offerUpdate() {
   const n = newest, list = el("ul", { className: "notes" }, ...(n.notes || []).slice(0, 8).map(t => el("li", { textContent: t })));
-  form(`Update to ${n.version}?`, `The loader downloads it${n.size ? ` (${size(n.size)})` : ""}, checks it, and opens again by itself. Your mods and loadouts stay as they are.`, [], "Update now", async () => {
-    await working("Getting the new version…", async () => {
-      await api("update", {});
-      $("work").querySelector("p").textContent = "Opening the new version…";
-      for (let i = 0; i < 100; i++) {
-        await new Promise(y => setTimeout(y, 400));
-        const v = await fetch("/api/state").then(r => r.json()).catch(() => null);
-        if (v?.version === n.version) { location.reload(); await new Promise(() => { }); }
-      }
-      throw new Error("The new version is in place, but this window lost it. Close this and open the loader again.");
-    });
+  form(`Get version ${n.version}?`, "This opens the download page. Save the new loader, close this one, and use the new one from then on. Your mods and loadouts carry over.", [], "Open the download page", async () => {
+    await api("update", {});
   }, list);
 }

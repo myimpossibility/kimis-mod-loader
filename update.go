@@ -1,20 +1,18 @@
 package main
 
-// The loader keeping itself up to date. loader.json sits beside the catalogue
-// and says what the newest version is. A download is only put in place once it
-// matches the fingerprint listed there and has shown that it runs here.
+// Telling the player about a new version. loader.json sits beside the catalogue
+// and says what the newest one is. The loader never downloads or replaces a
+// program: it opens the page to get it from, and the player does the rest.
 
 import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
+
+const downloadPage = "https://github.com/myimpossibility/kimis-mods#get-the-loader"
 
 type Release struct {
 	KML     string   `json:"kml"`
@@ -69,78 +67,11 @@ func (e *Engine) checkUpdate() (*Release, error) {
 		return nil, err
 	}
 	r := &Release{}
-	if json.Unmarshal(b, r) != nil || r.KML != "loader" || len(r.Sha256) != 64 {
+	if json.Unmarshal(b, r) != nil || r.KML != "loader" {
 		return nil, errors.New("the update notice is damaged")
 	}
 	if !newer(r.Version, version) {
 		return nil, nil
 	}
-	u, err := at.Parse(r.URL)
-	if err != nil {
-		return nil, errors.New("the update notice is damaged")
-	}
-	r.URL = u.String()
 	return r, nil
-}
-
-func thisProgram() (string, error) {
-	x, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Abs(x)
-}
-
-// installUpdate puts the new version where this one is. Windows lets a running
-// program be renamed but not replaced, so this one steps aside first.
-func installUpdate(r *Release, exe string) error {
-	b, err := fetch(r.URL, 100<<20)
-	if err != nil {
-		return err
-	}
-	if sum(b) != strings.ToLower(r.Sha256) {
-		return errors.New("the download did not match what was published, so nothing was changed")
-	}
-	fresh, old := strings.TrimSuffix(exe, ".exe")+".new.exe", exe+".old"
-	if err := os.WriteFile(fresh, b, 0o755); err != nil {
-		return errors.New("the loader cannot write to the folder it is in. Move it somewhere like Documents and try again")
-	}
-	defer os.Remove(fresh)
-	note := filepath.Join(dataDir(), "check.txt")
-	os.Remove(note)
-	defer os.Remove(note)
-	c := exec.Command(fresh, "--check", note)
-	if err := c.Start(); err != nil {
-		return errors.New("Windows would not run the new version, so the old one was kept. An antivirus may be blocking it")
-	}
-	done := make(chan error, 1)
-	go func() { done <- c.Wait() }()
-	select {
-	case <-done:
-	case <-time.After(30 * time.Second):
-		c.Process.Kill()
-		<-done
-	}
-	if v, _ := os.ReadFile(note); string(v) != r.Version {
-		return errors.New("the new version did not start properly, so the old one was kept")
-	}
-	os.Remove(old)
-	if err := os.Rename(exe, old); err != nil {
-		return errors.New("the loader could not step aside for the new version. Close any other copy of it and try again")
-	}
-	if err := os.Rename(fresh, exe); err != nil {
-		os.Rename(old, exe)
-		return errors.New("the new version could not be put in place, so the old one was kept")
-	}
-	return nil
-}
-
-// sweep clears away the version that was replaced, once it has closed.
-func sweep(exe string) {
-	for i := 0; i < 100; i++ {
-		if err := os.Remove(exe + ".old"); err == nil || os.IsNotExist(err) {
-			return
-		}
-		time.Sleep(time.Second)
-	}
 }

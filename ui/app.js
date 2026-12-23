@@ -489,9 +489,8 @@ function share(m) {
 
 const apply = clean => guard(() => working(clean ? "Putting the game's own files back…" : "Putting your mods in the game…", async () => {
   let r;
-  const back = st.updated && !clean;
   try { r = await api("apply", clean ? { clean: "1" } : {}); } finally { await load(); }
-  say([...r.failed, ...r.notes, back && st.canWatch && !st.watch && "Your mods are back in. The loader can offer this by itself after every Brawlhalla update, even while it is closed: turn that on in Settings."]);
+  say([...r.failed, ...r.notes]);
 }));
 /* The sound that goes with Apply. */
 const wow = new Audio("apply.mp3");

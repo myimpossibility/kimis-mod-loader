@@ -24,8 +24,8 @@ Go 1.22 or newer, no other dependencies. The icon and version come from `rsrc_wi
 | `colors.go` | one mod in several colors: spotting them, choosing one |
 | `loadout.go` | parts left out of a mod, and saved loadouts |
 | `link.go` | `kimismods://get/<id>?color=<name>` links from websites; catalogue mods only |
-| `update.go` | the loader replacing itself with a newer version |
-| `watch.go` | noticing game updates, putting mods back, the optional background copy |
+| `update.go` | telling the player about a newer version |
+| `watch.go` | noticing game updates, putting mods back |
 | `parts.go` | what each game file is called: SFX_1 is Dashes, and so on |
 | `ui/showcase.js` | every animation in a mod, file by file, beside the original |
 | `face.go` | keeping the pictures a mod is shown by |
@@ -45,7 +45,7 @@ Raise `version` in `main.go` and the numbers in `winres/app.rc`, build, then put
 
     {"kml":"loader","version":"0.7.1","url":"loader/Kimis-Mod-Loader.exe","sha256":"…","size":8982528,"notes":["What is new"]}
 
-Every open loader (0.7.0 or newer) then offers it. The download has to match `sha256` and answer `--check` with that version before it replaces anything.
+Every loader from 0.7.0 on then says so. From 0.7.2 the button only opens the download page. 0.7.0 and 0.7.1 replaced themselves, which antivirus programs distrust; do not bring that back without signing the program.
 
 ## Sound
 
