@@ -444,7 +444,7 @@ func TestFaces(t *testing.T) {
 	e, g := setup(t)
 	before := snap(t, g)
 	id := add(t, e, dropped{"Red/Gfx_Weapons_Sets.swf", out(t, "Red/Gfx_Weapons_Sets.swf")})
-	b, ids, err := e.Art(id, "Gfx_Weapons_Sets.swf")
+	b, ids, err := e.Art(id, "", "Gfx_Weapons_Sets.swf")
 	if err != nil || len(ids) != 97 {
 		t.Fatal(err, len(ids))
 	}
@@ -453,10 +453,10 @@ func TestFaces(t *testing.T) {
 	}
 	w := func(c byte) []byte { return append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), c, c, c) }
 	f := Face{Name: "x", W: 480, H: 300, N: 1, Cols: 1, FPS: 1}
-	if err := e.SetFaces(id, []Face{f, f}, [][]byte{w(1), w(2)}); err != nil {
+	if err := e.SetFaces(id, "", "", []Face{f, f}, [][]byte{w(1), w(2)}); err != nil {
 		t.Fatal(err)
 	}
-	if e.SetFaces(id, []Face{f}, [][]byte{[]byte("MZ this is not a picture")}) == nil {
+	if e.SetFaces(id, "", "", []Face{f}, [][]byte{[]byte("MZ this is not a picture")}) == nil {
 		t.Fatal("took a non-picture")
 	}
 	if err := e.UseFace(id, 1); err != nil || e.mods[id].Faces[0].File != "faces/1.webp" {
@@ -475,5 +475,107 @@ func TestFaces(t *testing.T) {
 	got, _ := os.ReadFile(filepath.Join(m.dir, "faces", "0.webp"))
 	if len(m.Faces) != 2 || !m.Faced || !bytes.Equal(got, w(2)) {
 		t.Fatal("faces did not travel", m.Faces)
+	}
+}
+
+func TestColors(t *testing.T) {
+	e, g := setup(t)
+	before := snap(t, g)
+	pack := func(sub, base, what string, cs ...string) (o []dropped) {
+		for _, c := range cs {
+			f := base + ".swf"
+			if base == "Bones_Ahsoka" {
+				f = "bones/" + f
+			}
+			o = append(o, dropped{"Free Pack/" + sub + "/" + base + " (" + c + " " + what + ").swf", out(t, c+"/"+f)})
+		}
+		return
+	}
+	cs := []string{"Orange", "Red", "Black", "Cyan"}
+	all := append(pack("Weapons", "Gfx_Weapons_Sets", "Skyforged Weapons", cs...), pack("Dashes", "SFX_1", "Dash Jump Animations", cs...)...)
+	all = append(all, pack("Dodges", "Bones_Ahsoka", "Dodges & Chasedodges", cs...)...)
+	ids, notes, err := e.Import(all) // the whole folder at once
+	if err != nil || len(ids) != 3 {
+		t.Fatal(ids, notes, err)
+	}
+	m := e.mods["skyforged-weapons"]
+	if m == nil || m.Name != "Skyforged Weapons" || len(m.Colors) != 4 || m.Color != "Red" || m.Colors[3].Name != "Black" {
+		t.Fatalf("%+v", ids)
+	}
+	if ms := e.meets(ids); len(ms) != 0 {
+		t.Fatal(ms)
+	}
+	if err := e.SetColor(m.ID, "Cyan"); err != nil {
+		t.Fatal(err)
+	}
+	if e.SetColor(m.ID, "Plaid") == nil {
+		t.Fatal("took a color it has not got")
+	}
+	on(t, e, ids...)
+	same := func(c string) {
+		t.Helper()
+		v, _ := parseSwf(must(t, "Brawlhalla/Gfx_Weapons_Sets.swf"))
+		b, _ := os.ReadFile(filepath.Join(g, "Gfx_Weapons_Sets.swf"))
+		x, _ := parseSwf(b)
+		y, _ := parseSwf(out(t, c+"/Gfx_Weapons_Sets.swf"))
+		p, err1 := diffSwf(v, x)
+		q, err2 := diffSwf(v, y)
+		if err1 != nil || err2 != nil || !bytes.Equal(p.encode(), q.encode()) {
+			t.Fatal("not", c, err1, err2)
+		}
+	}
+	same("Cyan")
+	if e.st.Wore[m.ID] != "Cyan" {
+		t.Fatal(e.st.Wore)
+	}
+	e.SetColor(m.ID, "Orange")
+	on(t, e, ids...)
+	same("Orange")
+	on(t, e)
+	if d := diff(before, snap(t, g)); len(d) > 0 {
+		t.Fatal(d)
+	}
+	// faces belong to one color, and everything travels
+	w := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), 1, 2, 3)
+	for _, c := range cs {
+		if err := e.SetFaces(m.ID, c, "#123456", []Face{{Name: c, W: 48, H: 30, N: 1, Cols: 1, FPS: 1}}, [][]byte{w}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m = e.mods[m.ID]
+	if m.Color != "Orange" || m.Faces[0].Name != "Orange" || !m.Faced {
+		t.Fatal(m.Color, m.Faces, m.Faced)
+	}
+	if _, err := e.Share(Details{m.ID, "Skyforged Weapons", "Kimi", "1.0", ""}); err != nil {
+		t.Fatal(err)
+	}
+	pk, _ := e.mods[m.ID].pack()
+	p, g2 := setup(t)
+	id := add(t, p, dropped{"x.kmod", pk})
+	n := p.mods[id]
+	if len(n.Colors) != 4 || n.Color != "Red" || !n.Faced || n.Author != "Kimi" {
+		t.Fatalf("%+v", n)
+	}
+	p.SetColor(id, "Cyan")
+	on(t, p, id)
+	g = g2
+	same("Cyan")
+	// a restart keeps the choice
+	r, err := openEngine(p.data)
+	if err != nil || r.mods[id].Color != "Cyan" {
+		t.Fatal(err)
+	}
+	// folders named by color, each holding a full set
+	var full []dropped
+	for _, c := range cs {
+		full = append(full, dropped{"Set/" + c + "/SFX_1.swf", out(t, c+"/SFX_1.swf")}, dropped{"Set/" + c + "/bones/Bones_Ahsoka.swf", out(t, c+"/bones/Bones_Ahsoka.swf")})
+	}
+	id = add(t, e, full...)
+	if s := e.mods[id]; s.Name != "Set" || len(s.Colors) != 4 || len(s.Patches) != 2 {
+		t.Fatalf("%+v", s)
+	}
+	// still refuses a muddle
+	if _, _, err := e.Import([]dropped{{"X/SFX_1.swf", out(t, "Red/SFX_1.swf")}, {"X/SFX_1 (Blue).swf", out(t, "Cyan/SFX_1.swf")}, {"X/Gfx_Weapons_Sets.swf", out(t, "Red/Gfx_Weapons_Sets.swf")}}); err == nil {
+		t.Fatal("took a muddle")
 	}
 }

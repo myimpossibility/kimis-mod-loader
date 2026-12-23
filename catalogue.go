@@ -22,20 +22,28 @@ import (
 const defaultCatalogue = "https://raw.githubusercontent.com/myimpossibility/kimis-mods/main/catalogue.json"
 
 type Listing struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Author  string `json:"author"`
-	Version string `json:"version"`
-	Note    string `json:"note"`
-	Kind    string `json:"kind"`
-	Layout  bool   `json:"layout"`
-	Files   int    `json:"files"`
-	Size    int64  `json:"size"`
-	Sha256  string `json:"sha256"`
-	URL     string `json:"url"`
-	Preview string `json:"preview,omitempty"`
-	Face    *Face  `json:"face,omitempty"`
-	Updated string `json:"updated"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Author  string   `json:"author"`
+	Version string   `json:"version"`
+	Note    string   `json:"note"`
+	Kind    string   `json:"kind"`
+	Layout  bool     `json:"layout"`
+	Files   int      `json:"files"`
+	Size    int64    `json:"size"`
+	Sha256  string   `json:"sha256"`
+	URL     string   `json:"url"`
+	Preview string   `json:"preview,omitempty"`
+	Face    *Face    `json:"face,omitempty"`
+	Colors  []Swatch `json:"colors,omitempty"`
+	Updated string   `json:"updated"`
+}
+
+// Swatch is one of a listed mod's colors, with its own picture.
+type Swatch struct {
+	Name string `json:"name"`
+	Hex  string `json:"hex"`
+	Face *Face  `json:"face,omitempty"`
 }
 type Catalogue struct {
 	KML  string    `json:"kml"`
@@ -102,12 +110,23 @@ func (e *Engine) fetchCatalogue() (*Catalogue, error) {
 				l.Preview = u.String()
 			}
 		}
-		if l.Face != nil {
-			if u, err := base.Parse(l.Face.File); err == nil && l.Face.ok() {
-				l.Face.File = u.String()
-			} else {
-				l.Face = nil
+		full := func(f *Face) *Face {
+			if f == nil || !f.ok() {
+				return nil
 			}
+			u, err := base.Parse(f.File)
+			if err != nil {
+				return nil
+			}
+			f.File = u.String()
+			return f
+		}
+		l.Face = full(l.Face)
+		if len(l.Colors) > maxColors {
+			l.Colors = nil
+		}
+		for i := range l.Colors {
+			l.Colors[i].Hex, l.Colors[i].Face = cleanHex(l.Colors[i].Hex), full(l.Colors[i].Face)
 		}
 		ok = append(ok, l)
 	}
@@ -168,8 +187,7 @@ func (e *Engine) Share(d Details) (string, error) {
 		return "", errors.New("give it a name")
 	}
 	m.Name, m.Author, m.ModVersion, m.Note = clip(d.Name, 48), clip(d.Author, 40), clip(d.Version, 16), clip(d.Note, 400)
-	j, _ := json.MarshalIndent(m, "", " ")
-	if err := writeFile(filepath.Join(m.dir, "mod.json"), j); err != nil {
+	if err := m.saveMeta(); err != nil {
 		return "", err
 	}
 	b, err := m.pack()
@@ -191,14 +209,30 @@ func (e *Engine) Share(d Details) (string, error) {
 			}
 		}
 	}
-	if l.Preview == "" && len(m.Faces) > 0 {
+	face := func(m *Mod, name string) (*Face, error) {
+		if len(m.Faces) == 0 {
+			return nil, nil
+		}
 		f := m.Faces[0]
-		if p, err := os.ReadFile(filepath.Join(m.dir, filepath.FromSlash(f.File))); err == nil {
-			f.File = "previews/" + m.ID + ".webp"
-			if err := writeFile(filepath.Join(dir, filepath.FromSlash(f.File)), p); err != nil {
-				return "", err
-			}
-			l.Face = &f
+		p, err := os.ReadFile(m.at(f.File))
+		if err != nil {
+			return nil, nil
+		}
+		f.File = "previews/" + name + ".webp"
+		return &f, writeFile(filepath.Join(dir, filepath.FromSlash(f.File)), p)
+	}
+	for _, c := range m.Colors {
+		f, err := face(m.in(c.Name), m.ID+"-"+c.slug())
+		if err != nil {
+			return "", err
+		}
+		l.Colors = append(l.Colors, Swatch{c.Name, c.Hex, f})
+	}
+	if len(l.Colors) > 0 {
+		l.Face = l.Colors[0].Face
+	} else if l.Preview == "" {
+		if l.Face, err = face(m, m.ID); err != nil {
+			return "", err
 		}
 	}
 	cf := filepath.Join(dir, "catalogue.json")
@@ -216,7 +250,7 @@ func (e *Engine) Share(d Details) (string, error) {
 	}
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Updated > list[j].Updated })
 	c.Mods = list
-	j, _ = json.MarshalIndent(c, "", " ")
+	j, _ := json.MarshalIndent(c, "", " ")
 	return out, writeFile(cf, j)
 }
 
@@ -235,8 +269,7 @@ func (e *Engine) SetPreview(id, name string, b []byte) error {
 	if old != "" && old != m.Preview {
 		os.Remove(filepath.Join(m.dir, old))
 	}
-	j, _ := json.MarshalIndent(m, "", " ")
-	return writeFile(filepath.Join(m.dir, "mod.json"), j)
+	return m.saveMeta()
 }
 
 var errTooBig = errors.New("too big to be a Brawlhalla mod")

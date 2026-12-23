@@ -103,12 +103,36 @@ const toggle = m => {
 };
 const loses = id => st.meets.filter(x => x.a === id && x.count);
 
+/* A row of colors to choose from. */
+function swatches(name, list, now, pick) {
+  const box = el("div", { className: "swatches" });
+  box.setAttribute("role", "radiogroup"); box.setAttribute("aria-label", "Color of " + name);
+  list.forEach((c, i) => {
+    const b = el("button", { className: "dot", title: c.name, onclick: () => c.name !== now && pick(c.name) });
+    b.style.setProperty("--c", c.hex || "#8a8a92");
+    b.setAttribute("role", "radio"); b.setAttribute("aria-label", c.name); b.setAttribute("aria-checked", c.name === now);
+    b.tabIndex = c.name === now ? 0 : -1;
+    b.onkeydown = e => {
+      const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (d) { e.preventDefault(); e.stopPropagation(); pick(list[(i + d + list.length) % list.length].name); }
+    };
+    box.append(b);
+  });
+  return box;
+}
+const paint1 = guard(async (m, color) => {
+  const inside = document.activeElement?.closest?.("#panel");
+  await api("color", { id: m.id, color });
+  await load();
+  if (inside) document.querySelector('#panel [role=radio][aria-checked=true]')?.focus();
+});
+
 /* A mod's face: the picture its maker chose, or its own art, playing. */
 function faceOf(m, when) {
   if (m.preview) return el("img", { className: "reel", src: "/api/preview?id=" + m.id + "&t=" + encodeURIComponent(m.preview + m.made), alt: "" });
   return m.faces?.length ? clipOf(m, 0, when, 3.5) : null;
 }
-const clipOf = (m, i, when, wait) => reel(m.faces[i], `/api/file?id=${m.id}&path=${encodeURIComponent(m.faces[i].file)}&t=${encodeURIComponent(m.made + m.faces[i].name)}`, m.faces[i].name, when, wait);
+const clipOf = (m, i, when, wait) => reel(m.faces[i], `/api/file?id=${m.id}&color=${encodeURIComponent(m.color || "")}&path=${encodeURIComponent(m.faces[i].file)}&t=${encodeURIComponent(m.made + m.faces[i].name)}`, m.faces[i].name, when, wait);
 
 let making = false;
 async function makeAll() {
@@ -134,7 +158,7 @@ function drawSky() {
     face ? pick.append(face) : !m.faced && making && pick.append(el("span", { className: "wait", textContent: "Drawing its face…" }));
     pick.setAttribute("aria-label", "Details of " + m.name);
     const over = m.on && loses(m.id).length;
-    const sub = el("div", { className: "sub" }, `${m.kind}, ${many(m.stars.length, "file")}`);
+    const sub = el("div", { className: "sub" }, m.colors ? `${m.color}, 1 of ${m.colors.length} colors` : `${m.kind}, ${many(m.stars.length, "file")}`);
     if (over) sub.append(", ", el("em", { textContent: "partly covered" }));
     const d = el("div", { className: "mod" + (m.on ? " on" : "") + (m.id === sel ? " sel" : "") },
       pick, el("div", { className: "tag" }, el("b", { textContent: m.name, title: m.name }), toggle(m)), sub);
@@ -199,6 +223,7 @@ function drawPanel() {
     const b = el("button", { className: "facebtn", onclick: () => showcase(m, 0) }, face, el("span", { textContent: n > 1 ? `Open showcase, ${n} scenes` : "Open showcase" }));
     kids.push(b);
   }
+  if (m.colors) kids.push(el("div", { className: "wears" }, el("span", { textContent: m.color }), swatches(m.name, m.colors, m.color, c => paint1(m, c))));
   if (m.note) kids.push(el("p", { textContent: m.note }));
   if (m.layout) kids.push(el("h3", { textContent: "Changes the stage itself" }),
     el("div", { className: "meet red" }, el("p", { textContent: "This moves platforms, spawns or edges on your screen only. Switch it off before playing online." })));
@@ -250,7 +275,8 @@ function showcase(m, i) {
   box.replaceChildren(
     el("div", { className: "head" }, el("div", {}, el("h2", { textContent: m.name }), m.author && el("p", { textContent: "By " + m.author })), el("button", { className: "line", textContent: "Close", onclick: () => box.close() })),
     el("div", { className: "mid" }, !one && arrow(-1, "Previous scene", "\u2190"), stage, !one && arrow(1, "Next scene", "\u2192")),
-    el("div", { className: "under" }, cap, use), one ? "" : strip);
+    el("div", { className: "under" }, cap, use), one ? "" : strip,
+    m.colors ? el("div", { className: "wears mid" }, swatches(m.name, m.colors, m.color, async c => { const at = i; await paint1(m, c); showcase(mod(m.id), at); $("show").querySelector("[aria-checked=true]")?.focus(); })) : "");
   box.onkeydown = e => { if (e.key === "ArrowLeft") go(i - 1); if (e.key === "ArrowRight") go(i + 1); };
   if (!box.open) box.showModal();
   go(i);
@@ -306,19 +332,28 @@ function drawCat() {
     const have = mod(l.id), old = have && have.modVersion !== l.version;
     const pic = el("div", { className: "pic" });
     const fallback = () => pic.replaceChildren(constellation(l.id, Array.from({ length: Math.max(1, l.files) }, (_, i) => ({ path: "" + i, n: 8 + i * 9 }))));
-    if (l.face && !l.preview) pic.append(reel(l.face, "/api/picture?id=" + l.id, "Preview of " + l.name));
+    const wear = l.colors && (l.want || (have && have.color) || l.colors[0].name), look = l.colors?.find(c => c.name === wear)?.face || l.face;
+    if (look && !l.preview) pic.append(reel(look, `/api/picture?id=${l.id}&color=${encodeURIComponent(wear || "")}`, "Preview of " + l.name));
     else l.preview ? pic.append(el("img", { src: "/api/picture?id=" + l.id, alt: "Preview of " + l.name, loading: "lazy", onerror: fallback })) : fallback();
     const btn = have && !old ? el("span", { className: "have", textContent: "In your mods" })
       : el("button", { className: "line", textContent: old ? "Update" : "Get", onclick: guard(() => working(`Getting ${l.name}…`, async () => {
         const r = await api("get", { id: l.id });
         await load();
         if (!mod(r.id).on) await flip(mod(r.id));
+        if (l.want && mod(r.id).colors?.some(c => c.name === l.want)) { await api("color", { id: r.id, color: l.want }); await load(); }
         say(`${l.name} is ready. Press Apply to put it in the game.`);
       })) });
     btn.setAttribute("aria-label", `${btn.textContent}: ${l.name}`);
-    return el("article", { className: "card" }, pic, el("div", { className: "row" },
+    const card = el("article", { className: "card" }, pic, el("div", { className: "row" },
       el("div", {}, el("b", { textContent: l.name }), el("small", { textContent: [l.author && "By " + l.author, l.kind, size(l.size)].filter(Boolean).join(", ") })), btn),
+      l.colors && el("div", { className: "wears" }, swatches(l.name, l.colors, wear, guard(async c => {
+        l.want = c;
+        if (have) { await api("color", { id: l.id, color: c }); await load(); } else drawCat();
+        document.querySelector(`.card[data-id="${CSS.escape(l.id)}"] [aria-checked=true]`)?.focus();
+      })), el("span", { textContent: wear })),
       l.note && el("p", { textContent: l.note }), l.layout && el("p", { textContent: "Changes the stage itself. Not for online play." }));
+    card.dataset.id = l.id;
+    return card;
   })));
 }
 

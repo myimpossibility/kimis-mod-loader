@@ -78,8 +78,11 @@ type Mod struct {
 	Preview    string    `json:"preview,omitempty"`
 	Faces      []Face    `json:"faces"`
 	Faced      bool      `json:"faced"` // faces have been made, even if there were none to make
+	Colors     []Color   `json:"colors,omitempty"`
+	Color      string    `json:"color,omitempty"` // the one in use, when the mod comes in several
 
 	dir  string
+	sub  string                     // where the color in use keeps its files, inside dir
 	keys map[string]map[string]bool // path -> what in it this mod changes
 }
 
@@ -240,6 +243,24 @@ func (e *Engine) Import(files []dropped) ([]string, []string, error) {
 		added = append(added, m.ID)
 		notes = append(notes, n...)
 	}
+	// one mod in several colors looks like several copies of the same file
+	split := func(label string, fs []dropped) {
+		sets, rest := colorSets(label, fs)
+		for _, c := range sets {
+			m, n, err := e.importColors(c)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			added = append(added, m.ID)
+			notes = append(notes, n...)
+		}
+		if len(rest) > 0 {
+			try(label, rest)
+		}
+	}
 	for _, f := range files {
 		x := strings.ToLower(path.Ext(f.path))
 		if x == ".kmod" || x == ".zip" {
@@ -250,7 +271,7 @@ func (e *Engine) Import(files []dropped) ([]string, []string, error) {
 				}
 				continue
 			}
-			try(strings.TrimSuffix(path.Base(f.path), path.Ext(f.path)), in)
+			split(strings.TrimSuffix(path.Base(f.path), path.Ext(f.path)), in)
 		} else {
 			loose = append(loose, f)
 		}
@@ -260,7 +281,7 @@ func (e *Engine) Import(files []dropped) ([]string, []string, error) {
 		if s := strings.Split(strings.Trim(loose[0].path, "/"), "/"); len(s) > 1 {
 			label = s[0]
 		}
-		try(label, loose)
+		split(label, loose)
 	}
 	if len(added) == 0 && firstErr != nil {
 		return nil, nil, firstErr
@@ -293,10 +314,10 @@ func (e *Engine) importOne(label string, fs []dropped) (*Mod, []string, error) {
 		if json.Unmarshal(meta, &head) != nil || head.KIS != "mod" {
 			return nil, nil, errors.New("this is not a mod made with KIS")
 		}
-		if head.Version > 2 {
+		if head.Version > 3 {
 			return nil, nil, errors.New("this mod needs a newer version of the loader")
 		}
-		if head.Version == 2 {
+		if head.Version >= 2 {
 			var in []dropped
 			for _, f := range fs {
 				if strings.HasPrefix(f.path, root) {
@@ -309,8 +330,17 @@ func (e *Engine) importOne(label string, fs []dropped) (*Mod, []string, error) {
 		json.Unmarshal(head.Stages, &given)
 	}
 
+	m, out, notes, err := e.readRaw(label, fs, &Mod{Name: head.Name, Note: head.Note, Author: head.Author, Made: head.Made}, given)
+	if err != nil {
+		return nil, nil, err
+	}
+	return m, notes, e.saveMod(m, out)
+}
+
+// readRaw compares a pile of game files with the game's own and keeps what differs.
+func (e *Engine) readRaw(label string, fs []dropped, head *Mod, given map[string]string) (*Mod, map[string][]byte, []string, error) {
 	if e.st.Game == "" {
-		return nil, nil, errors.New("find your Brawlhalla folder first, so this can be compared with the game's own files")
+		return nil, nil, nil, errors.New("find your Brawlhalla folder first, so this can be compared with the game's own files")
 	}
 	m := &Mod{KIS: "mod", Version: 2, Note: clip(head.Note, 400), Author: clip(head.Author, 40), Made: head.Made, ModVersion: "1.0"}
 	if m.Made == "" {
@@ -337,7 +367,7 @@ func (e *Engine) importOne(label string, fs []dropped) (*Mod, []string, error) {
 	}
 	for _, f := range fs {
 		if len(f.data) > maxFile {
-			return nil, nil, errors.New("too big to be a Brawlhalla mod")
+			return nil, nil, nil, errors.New("too big to be a Brawlhalla mod")
 		}
 		to, lab := homeOf(f.path)
 		if to == "" || safeRel(to) != nil {
@@ -350,7 +380,7 @@ func (e *Engine) importOne(label string, fs []dropped) (*Mod, []string, error) {
 		k := strings.ToLower(to)
 		if h, ok := seen[k]; ok {
 			if h != sum(f.data) {
-				return nil, nil, fmt.Errorf("there are two different versions of %s in there (%s and %s). Drop in one mod at a time",
+				return nil, nil, nil, fmt.Errorf("there are two different versions of %s in there (%s and %s). Drop in one mod at a time",
 					path.Base(to), path.Base(from[k]), path.Base(f.path))
 			}
 			continue
@@ -376,7 +406,7 @@ func (e *Engine) importOne(label string, fs []dropped) (*Mod, []string, error) {
 		}
 		base, ok, err := e.vanilla(to)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if !ok {
 			fail(f.path, errors.New("Brawlhalla has no file by that name"))
@@ -388,7 +418,7 @@ func (e *Engine) importOne(label string, fs []dropped) (*Mod, []string, error) {
 			continue
 		}
 		if looksModded(bs) {
-			return nil, nil, dirtyErr(to)
+			return nil, nil, nil, dirtyErr(to)
 		}
 		ms, err := parseSwf(f.data)
 		if err != nil {
@@ -405,9 +435,9 @@ func (e *Engine) importOne(label string, fs []dropped) (*Mod, []string, error) {
 	}
 	if len(m.Patches)+len(m.Files)+len(m.Stages) == 0 {
 		if firstErr != nil {
-			return nil, nil, firstErr
+			return nil, nil, nil, firstErr
 		}
-		return nil, nil, errors.New("nothing in there replaces a Brawlhalla file")
+		return nil, nil, nil, errors.New("nothing in there replaces a Brawlhalla file")
 	}
 	if firstErr != nil {
 		notes = append(notes, "Left out "+firstErr.Error()+".")
@@ -432,7 +462,7 @@ func (e *Engine) importOne(label string, fs []dropped) (*Mod, []string, error) {
 		m.Preview = "preview" + strings.ToLower(path.Ext(preview.path))
 		out[m.Preview] = preview.data
 	}
-	return m, notes, e.saveMod(m, out)
+	return m, out, notes, nil
 }
 
 func (e *Engine) importStages(m *Mod, out map[string][]byte, arc []byte, given map[string]string) error {
@@ -494,7 +524,7 @@ func (e *Engine) importStages(m *Mod, out map[string][]byte, arc []byte, given m
 
 func parseMod(meta []byte) (*Mod, error) {
 	m := &Mod{}
-	if json.Unmarshal(meta, m) != nil || m.KIS != "mod" || m.Version != 2 || m.ID != slug(m.ID) || strings.TrimSpace(m.Name) == "" {
+	if json.Unmarshal(meta, m) != nil || m.KIS != "mod" || (m.Version != 2 && m.Version != 3) || (m.Version == 3) != (len(m.Colors) > 0) || len(m.Colors) > maxColors || m.ID != slug(m.ID) || strings.TrimSpace(m.Name) == "" {
 		return nil, errors.New("this mod file is damaged")
 	}
 	if m.Faces == nil {
@@ -514,24 +544,55 @@ func (e *Engine) importPacked(meta []byte, fs []dropped) (*Mod, error) {
 	for _, f := range fs {
 		in[f.path] = f.data
 	}
-	for i, p := range m.Patches {
-		d, ok := in["patch/"+p.Path]
-		if !ok || safeRel(p.Path) != nil || !strings.EqualFold(path.Ext(p.Path), ".swf") {
+	art := func(sub string, ps []Patched, files []string) error {
+		for i, p := range ps {
+			d, ok := in[sub+"patch/"+p.Path]
+			if !ok || safeRel(p.Path) != nil || !strings.EqualFold(path.Ext(p.Path), ".swf") {
+				return errors.New("this mod file is damaged")
+			}
+			q, err := decodePatch(d)
+			if err != nil {
+				return err
+			}
+			ps[i].Shapes = len(q.changes)
+			out[sub+"patch/"+p.Path] = d
+		}
+		for _, p := range files {
+			d, ok := in[sub+"files/"+p]
+			if !ok || safeRel(p) != nil || !isPicture(p, d) {
+				return errors.New("this mod file is damaged")
+			}
+			out[sub+"files/"+p] = d
+		}
+		return nil
+	}
+	looks := func(sub string, was []Face) []Face {
+		faces := []Face{}
+		for _, f := range was {
+			if d := in[sub+f.File]; f.ok() && isWebp(d) && len(faces) < maxFaces {
+				f.File, f.Name = fmt.Sprintf("faces/%d.webp", len(faces)), clip(f.Name, 48)
+				out[sub+f.File] = d
+				faces = append(faces, f)
+			}
+		}
+		return faces
+	}
+	if err := art("", m.Patches, m.Files); err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for i := range m.Colors {
+		c := &m.Colors[i]
+		c.Name = clip(c.Name, 32)
+		if c.Name == "" || seen[c.slug()] || len(c.Patches)+len(c.Files) == 0 {
 			return nil, errors.New("this mod file is damaged")
 		}
-		q, err := decodePatch(d)
-		if err != nil {
+		seen[c.slug()] = true
+		if err := art(c.sub(), c.Patches, c.Files); err != nil {
 			return nil, err
 		}
-		m.Patches[i].Shapes = len(q.changes)
-		out["patch/"+p.Path] = d
-	}
-	for _, p := range m.Files {
-		d, ok := in["files/"+p]
-		if !ok || safeRel(p) != nil || !isPicture(p, d) {
-			return nil, errors.New("this mod file is damaged")
-		}
-		out["files/"+p] = d
+		c.Hex, c.Faces = cleanHex(c.Hex), looks(c.sub(), c.Faces)
+		c.Faced = len(c.Faces) > 0
 	}
 	for i := range m.Stages {
 		s := &m.Stages[i]
@@ -555,15 +616,8 @@ func (e *Engine) importPacked(meta []byte, fs []dropped) (*Mod, error) {
 	if len(out) == 0 {
 		return nil, errors.New("this mod is empty")
 	}
-	faces := []Face{}
-	for _, f := range m.Faces {
-		if d := in[f.File]; f.ok() && isWebp(d) && len(faces) < maxFaces {
-			f.File, f.Name = fmt.Sprintf("faces/%d.webp", len(faces)), clip(f.Name, 48)
-			out[f.File] = d
-			faces = append(faces, f)
-		}
-	}
-	m.Faces, m.Faced = faces, len(faces) > 0
+	m.Faces = looks("", m.Faces)
+	m.Faced = len(m.Faces) > 0
 	if m.Preview != "" {
 		d := in[m.Preview]
 		if !isPicture(m.Preview, d) || len(d) > 12<<20 {
@@ -634,6 +688,7 @@ func (e *Engine) loadMods() error {
 			continue
 		}
 		m.dir, m.keys = dir, map[string]map[string]bool{}
+		m.wear(e.st.Colors[m.ID])
 		add := func(p, k string) {
 			p = strings.ToLower(p)
 			if m.keys[p] == nil {
@@ -660,7 +715,7 @@ func (e *Engine) loadMods() error {
 }
 
 func (m *Mod) patch(p string) (*patch, error) {
-	b, err := os.ReadFile(filepath.Join(m.dir, "patch", filepath.FromSlash(p)))
+	b, err := os.ReadFile(m.at("patch/" + p))
 	if err != nil {
 		return nil, err
 	}
@@ -672,20 +727,28 @@ func (m *Mod) pack() ([]byte, error) {
 	var o bytes.Buffer
 	z := zip.NewWriter(&o)
 	names := []string{"mod.json"}
-	for _, p := range m.Patches {
-		names = append(names, "patch/"+p.Path)
+	add := func(sub string, ps []Patched, files []string, faces []Face) {
+		for _, p := range ps {
+			names = append(names, sub+"patch/"+p.Path)
+		}
+		for _, p := range files {
+			names = append(names, sub+"files/"+p)
+		}
+		for _, f := range faces {
+			names = append(names, sub+f.File)
+		}
 	}
-	for _, p := range m.Files {
-		names = append(names, "files/"+p)
+	if len(m.Colors) == 0 {
+		add("", m.Patches, m.Files, m.Faces)
+	}
+	for _, c := range m.Colors {
+		add(c.sub(), c.Patches, c.Files, c.Faces)
 	}
 	for _, s := range m.Stages {
 		names = append(names, s.File)
 	}
 	if m.Preview != "" {
 		names = append(names, m.Preview)
-	}
-	for _, f := range m.Faces {
-		names = append(names, f.File)
 	}
 	for _, n := range names {
 		b, err := os.ReadFile(filepath.Join(m.dir, filepath.FromSlash(n)))

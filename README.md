@@ -21,6 +21,7 @@ Go 1.22 or newer, no other dependencies. The icon and version come from `rsrc_wi
 | `catalogue.go` | the online catalogue, and the Share button |
 | `main.go` | the local server and window |
 | `platform_windows.go` | finding Steam, the administrator prompt, opening the window |
+| `colors.go` | one mod in several colors: spotting them, choosing one |
 | `face.go` | keeping the pictures a mod is shown by |
 | `ui/faces.js` | drawing those pictures from the mod's own art, and playing them |
 | `ui/reader.js` | the reading half of KIS's `core.js`, copied |

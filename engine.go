@@ -32,7 +32,9 @@ type State struct {
 	Game      string                `json:"game"`
 	Order     []string              `json:"order"` // switched on, last one wins
 	Applied   []string              `json:"applied"`
-	Partial   bool                  `json:"partial"` // the last install left something out
+	Partial   bool                  `json:"partial"`          // the last install left something out
+	Colors    map[string]string     `json:"colors,omitempty"` // which color of a mod is chosen
+	Wore      map[string]string     `json:"wore,omitempty"`   // and which one is in the game
 	Installed map[string]*Installed `json:"installed"`
 	Catalogue string                `json:"catalogue,omitempty"`
 }
@@ -456,6 +458,12 @@ func (e *Engine) Apply(order []string) (*Report, error) {
 	}
 	rep.Mods = len(ids)
 	e.st.Applied = append([]string{}, ids...)
+	e.st.Wore = map[string]string{}
+	for _, id := range ids {
+		if c := e.mods[id].Color; c != "" {
+			e.st.Wore[id] = c
+		}
+	}
 	e.st.Partial = len(rep.Failed) > 0
 	return rep, e.save()
 }
@@ -544,7 +552,7 @@ func (e *Engine) build(rel string, van []byte, exists bool, mods []*Mod) ([]byte
 	m := mods[len(mods)-1]
 	for _, p := range m.Files {
 		if strings.EqualFold(p, rel) {
-			b, err := os.ReadFile(filepath.Join(m.dir, "files", filepath.FromSlash(p)))
+			b, err := os.ReadFile(m.at("files/" + p))
 			return b, nil, err
 		}
 	}

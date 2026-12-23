@@ -54,7 +54,7 @@ const webp = c => new Promise(y => c.toBlob(y, "image/webp", .84));
 const pause = () => new Promise(r => setTimeout(r, 0));
 
 async function facesOfSwf(m, path) {
-  const res = await fetch(`/api/art?id=${m.id}&path=${encodeURIComponent(path)}`);
+  const res = await fetch(`/api/art?id=${m.id}&color=${encodeURIComponent(m.color || "")}&path=${encodeURIComponent(path)}`);
   if (!res.ok) return [];
   const changed = new Set(JSON.parse(res.headers.get("X-Changed"))), D = await openArt(await res.arrayBuffer());
   const cache = new Map(), all = [];
@@ -118,7 +118,7 @@ const picture = src => new Promise((y, n) => { const i = new Image(); i.onload =
 
 /* A stage: its background, with the biggest platform standing in it. */
 async function facesOfPictures(m) {
-  const get = p => picture(`/api/file?id=${m.id}&path=${encodeURIComponent(p)}`).catch(() => null), out = [];
+  const get = p => picture(`/api/file?id=${m.id}&color=${encodeURIComponent(m.color || "")}&path=${encodeURIComponent(p)}`).catch(() => null), out = [];
   const art = m.files.filter(f => /^mapart\//i.test(f)), backs = art.filter(f => /\/backgrounds\//i.test(f)), dirs = new Map();
   for (const f of art) if (!backs.includes(f)) { const d = f.split("/")[1]; dirs.set(d, [...(dirs.get(d) || []), f]); }
   const scene = async (back, list, name) => {
@@ -139,16 +139,31 @@ async function facesOfPictures(m) {
   return out;
 }
 
+/* The color a face mostly is, for the swatch of a color whose name says nothing. */
+function mainColor(cv) {
+  const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data, n = new Map();
+  for (let i = 0; i < d.length; i += 16) if (d[i + 3] > 200) { const k = d[i] >> 4 << 8 | d[i + 1] >> 4 << 4 | d[i + 2] >> 4; n.set(k, (n.get(k) || 0) + 1); }
+  const k = [...n].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return k === undefined ? "" : "#" + [k >> 8, k >> 4 & 15, k & 15].map(v => (v * 17).toString(16).padStart(2, "0")).join("");
+}
+
 async function makeFaces(m) {
+  // a mod in several colors: each gets its own, fewer, since there are many
+  if (m.colors?.length && !m.one) {
+    for (const c of m.colors) if (!c.faced) await makeFaces({ ...m, ...c, id: m.id, color: c.name, one: true, most: m.colors.length > 4 ? 3 : 6 });
+    return;
+  }
+  const most = m.most || 8;
   const sets = [];
   for (const p of m.patches) { try { sets.push(await facesOfSwf(m, p.path)); } catch (e) { console.warn(p.path, e); } }
   try { const f = await facesOfPictures(m); if (f.length) sets.push(f); } catch (e) { console.warn(e); }
   sets.forEach(s => s.sort((a, b) => b.score - a.score));
   sets.sort((a, b) => (b[0]?.score || 0) - (a[0]?.score || 0));
   const pick = [];                                        // the best of each file, then the seconds
-  for (let i = 0; pick.length < 8 && sets.some(s => s[i]); i++) for (const s of sets) if (s[i] && pick.length < 8) pick.push(s[i]);
+  for (let i = 0; pick.length < most && sets.some(s => s[i]); i++) for (const s of sets) if (s[i] && pick.length < most) pick.push(s[i]);
   const d = new FormData(), meta = [];
   d.append("id", m.id);
+  if (m.one) { d.append("color", m.color); d.append("hex", pick[0] ? mainColor(pick[0].cv) : ""); }
   for (const { cv, score, ...f } of pick) { const b = await webp(cv); if (b && b.type === "image/webp" && b.size < 4e6) { meta.push({ ...f, file: "" }); d.append("pic", b, "f.webp"); } }
   d.append("faces", JSON.stringify(meta));
   await api("setfaces", d, true);

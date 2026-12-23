@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 var alwaysElevate string // set at build time to test the administrator path
 
@@ -171,8 +171,14 @@ func (s *server) routes() http.Handler {
 				if l.ID != r.URL.Query().Get("id") {
 					continue
 				}
-				if l.Preview == "" && l.Face != nil {
-					if b, err := fetch(l.Face.File, 4<<20); err == nil && isWebp(b) {
+				f := l.Face
+				for _, c := range l.Colors {
+					if c.Name == r.URL.Query().Get("color") && c.Face != nil {
+						f = c.Face
+					}
+				}
+				if l.Preview == "" && f != nil {
+					if b, err := fetch(f.File, 4<<20); err == nil && isWebp(b) {
 						w.Header().Set("Content-Type", "image/webp")
 						w.Header().Set("Cache-Control", "max-age=3600")
 						w.Write(b)
@@ -192,7 +198,7 @@ func (s *server) routes() http.Handler {
 		w.WriteHeader(404)
 	})
 	mux.HandleFunc("/api/art", func(w http.ResponseWriter, r *http.Request) {
-		b, ids, err := s.e.Art(r.URL.Query().Get("id"), r.URL.Query().Get("path"))
+		b, ids, err := s.e.Art(r.URL.Query().Get("id"), r.URL.Query().Get("color"), r.URL.Query().Get("path"))
 		if err != nil {
 			reply(w, nil, err)
 			return
@@ -205,6 +211,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/file", func(w http.ResponseWriter, r *http.Request) {
 		s.e.mu.Lock()
 		m, p := s.e.mods[r.URL.Query().Get("id")], r.URL.Query().Get("path")
+		if m != nil {
+			m = m.in(r.URL.Query().Get("color"))
+		}
 		ok := m != nil && m.hasFile(p)
 		s.e.mu.Unlock()
 		if !ok {
@@ -214,7 +223,7 @@ func (s *server) routes() http.Handler {
 		if !strings.HasPrefix(p, "faces/") {
 			p = "files/" + p
 		}
-		http.ServeFile(w, r, filepath.Join(m.dir, filepath.FromSlash(p)))
+		http.ServeFile(w, r, m.at(p))
 	})
 	post("/api/setfaces", func(r *http.Request, _ map[string]string) (any, error) {
 		if err := r.ParseMultipartForm(40 << 20); err != nil {
@@ -237,7 +246,7 @@ func (s *server) routes() http.Handler {
 			}
 			pics = append(pics, b)
 		}
-		return 1, s.e.SetFaces(r.FormValue("id"), fs, pics)
+		return 1, s.e.SetFaces(r.FormValue("id"), r.FormValue("color"), r.FormValue("hex"), fs, pics)
 	})
 	post("/api/useface", func(_ *http.Request, in map[string]string) (any, error) {
 		i, err := strconv.Atoi(in["i"])
@@ -289,6 +298,9 @@ func (s *server) routes() http.Handler {
 	})
 	post("/api/toggle", func(_ *http.Request, in map[string]string) (any, error) {
 		return 1, s.e.Toggle(in["id"], in["on"] == "1")
+	})
+	post("/api/color", func(_ *http.Request, in map[string]string) (any, error) {
+		return 1, s.e.SetColor(in["id"], in["color"])
 	})
 	post("/api/remove", func(_ *http.Request, in map[string]string) (any, error) { return 1, s.e.Remove(in["id"]) })
 	post("/api/apply", func(_ *http.Request, in map[string]string) (any, error) {
@@ -390,7 +402,7 @@ func (s *server) state() any {
 	mt := e.meets(e.st.Order)
 	changes := 0
 	for id := range e.mods {
-		if has(e.st.Order, id) != has(e.st.Applied, id) {
+		if has(e.st.Order, id) != has(e.st.Applied, id) || (has(e.st.Applied, id) && e.st.Wore[id] != e.mods[id].Color) {
 			changes++
 		}
 	}
