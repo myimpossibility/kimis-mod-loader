@@ -4,7 +4,7 @@ One Windows program that installs mods made with KIS. It is separate from KIS; t
 
 ## Build
 
-    GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o "Kimis Mod Loader.exe" .
+    GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o "Kimis Mod Loader.exe" .
 
 Go 1.22 or newer, no other dependencies. The icon and version come from `rsrc_windows_amd64.syso`, made from `winres/` with:
 
