@@ -312,6 +312,9 @@ func diffSwf(base, mod *swf) (*patch, error) {
 		p.changes = append(p.changes, c)
 	}
 	if len(p.changes) == 0 {
+		if looksModded(base) {
+			return nil, errors.New("this mod is already in your game, put there by hand. Verify integrity in Steam to clear it, then add it here")
+		}
 		return nil, errors.New("identical to the game's own file")
 	}
 	sort.Slice(p.changes, func(i, j int) bool { return p.changes[i].id < p.changes[j].id })
