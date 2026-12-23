@@ -85,21 +85,58 @@ func (e *Engine) SetFaces(id, color, hex string, faces []Face, pics [][]byte) er
 	return m.saveMeta()
 }
 
-// UseFace puts one of a mod's faces first, in place of any picture it had.
-func (e *Engine) UseFace(id string, i int) error {
+// AddFace puts a new face first, in place of any picture the mod had.
+func (e *Engine) AddFace(id, color string, f Face, pic []byte) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	m := e.mods[id]
-	if m == nil || i < 0 || i >= len(m.Faces) {
-		return errors.New("that face is gone")
+	if m == nil {
+		return errors.New("that mod is not in your library")
 	}
-	f := m.Faces[i]
-	m.setFaces(append([]Face{f}, append(append([]Face{}, m.Faces[:i]...), m.Faces[i+1:]...)...))
+	if !f.ok() || !isWebp(pic) {
+		return errors.New("that is not a picture")
+	}
+	was := m.Color
+	m.wear(color)
+	defer func() { m.wear(was) }()
+	f.File, f.Name = "faces/"+sum(pic)[:12]+".webp", clip(f.Name, 48)
+	if err := writeFile(m.at(f.File), pic); err != nil {
+		return err
+	}
+	list := []Face{f}
+	for _, x := range m.Faces {
+		if x.File == f.File {
+			continue
+		}
+		if x.Name != f.Name && len(list) < maxFaces {
+			list = append(list, x)
+		} else {
+			os.Remove(m.at(x.File))
+		}
+	}
+	m.setFaces(list)
 	if m.Preview != "" {
 		os.Remove(filepath.Join(m.dir, m.Preview))
 		m.Preview = ""
 	}
 	return m.saveMeta()
+}
+
+// Original gives a game file as it was before the loader changed it.
+func (e *Engine) Original(p string) ([]byte, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := safeRel(p); err != nil {
+		return nil, err
+	}
+	if e.st.Game == "" {
+		return nil, errors.New("Brawlhalla was not found")
+	}
+	b, ok, err := e.vanilla(e.locate(p))
+	if err == nil && !ok {
+		err = errors.New("the game does not have that file")
+	}
+	return b, err
 }
 
 func (m *Mod) saveMeta() error {

@@ -35,6 +35,7 @@ type Listing struct {
 	URL     string   `json:"url"`
 	Preview string   `json:"preview,omitempty"`
 	Face    *Face    `json:"face,omitempty"`
+	Parts   []string `json:"parts,omitempty"`
 	Colors  []Swatch `json:"colors,omitempty"`
 	Updated string   `json:"updated"`
 }
@@ -199,7 +200,7 @@ func (e *Engine) Share(d Details) (string, error) {
 	if err := writeFile(out, b); err != nil {
 		return "", err
 	}
-	l := Listing{ID: m.ID, Name: m.Name, Author: m.Author, Version: m.ModVersion, Note: m.Note, Kind: m.kind(), Layout: m.layout(),
+	l := Listing{ID: m.ID, Name: m.Name, Author: m.Author, Version: m.ModVersion, Note: m.Note, Kind: m.kind(), Parts: m.parts(), Layout: m.layout(),
 		Files: len(m.keys), Size: int64(len(b)), Sha256: sum(b), URL: "mods/" + m.ID + ".kmod", Updated: time.Now().UTC().Format("2006-01-02")}
 	if m.Preview != "" {
 		if p, err := os.ReadFile(filepath.Join(m.dir, m.Preview)); err == nil {

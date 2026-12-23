@@ -22,6 +22,7 @@
   <button id="add" class="line">Add a mod</button>
 </header>
 <div id="notice" role="status" hidden></div>
+<div id="filter" role="group" aria-label="Kind of mod" hidden></div>
 <main>
   <section id="sky" aria-label="My mods"><svg id="links" aria-hidden="true"></svg><div id="field"></div></section>
   <section id="cat" aria-label="Catalogue" hidden></section>
@@ -30,7 +31,7 @@
 <footer>
   <div id="status"></div>
   <button id="apply">Apply</button>
-  <div id="after"><button id="clean" class="quiet">Take all mods out</button><button id="play" class="line">Play</button></div>
+  <div id="after"><button id="sound" class="quiet"></button><button id="clean" class="quiet">Take all mods out</button><button id="play" class="line">Play</button></div>
 </footer>
 <div id="drop" hidden><p>Let go to add it</p></div>
 <div id="work" role="status" hidden><i></i><p></p></div>
@@ -39,6 +40,7 @@
 <input id="pick" type="file" multiple hidden accept=".kmod,.zip,.swf,.swz">
 <script src="reader.js"></script>
 <script src="faces.js"></script>
+<script src="showcase.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

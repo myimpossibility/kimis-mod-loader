@@ -22,6 +22,8 @@ Go 1.22 or newer, no other dependencies. The icon and version come from `rsrc_wi
 | `main.go` | the local server and window |
 | `platform_windows.go` | finding Steam, the administrator prompt, opening the window |
 | `colors.go` | one mod in several colors: spotting them, choosing one |
+| `parts.go` | what each game file is called: SFX_1 is Dashes, and so on |
+| `ui/showcase.js` | every animation in a mod, file by file, beside the original |
 | `face.go` | keeping the pictures a mod is shown by |
 | `ui/faces.js` | drawing those pictures from the mod's own art, and playing them |
 | `ui/reader.js` | the reading half of KIS's `core.js`, copied |
@@ -31,6 +33,10 @@ Go 1.22 or newer, no other dependencies. The icon and version come from `rsrc_wi
 
 Share writes to `Documents\Kimis Mod Loader`: `catalogue.json`, `mods\`, `previews\`.
 Put those three in a public repository. The address is `defaultCatalogue` in `catalogue.go`.
+
+## Sound
+
+`ui/apply.mp3` plays when Apply is pressed. Players can switch it off at the bottom right.
 
 ## Tests
 

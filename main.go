@@ -10,18 +10,18 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 var alwaysElevate string // set at build time to test the administrator path
 
@@ -105,6 +105,11 @@ func reply(w http.ResponseWriter, v any, err error) {
 
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
+	// Windows keeps its own list of file types, and other programs edit it
+	for x, t := range map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8",
+		".mp3": "audio/mpeg", ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2"} {
+		mime.AddExtensionType(x, t)
+	}
 	static, _ := fs.Sub(ui, "ui")
 	files := http.FileServer(http.FS(static))
 	mux.Handle("/", files)
@@ -248,12 +253,36 @@ func (s *server) routes() http.Handler {
 		}
 		return 1, s.e.SetFaces(r.FormValue("id"), r.FormValue("color"), r.FormValue("hex"), fs, pics)
 	})
-	post("/api/useface", func(_ *http.Request, in map[string]string) (any, error) {
-		i, err := strconv.Atoi(in["i"])
+	post("/api/addface", func(r *http.Request, _ map[string]string) (any, error) {
+		if err := r.ParseMultipartForm(8 << 20); err != nil {
+			return nil, err
+		}
+		var f Face
+		if err := json.Unmarshal([]byte(r.FormValue("face")), &f); err != nil {
+			return nil, err
+		}
+		p, _, err := r.FormFile("pic")
 		if err != nil {
 			return nil, err
 		}
-		return 1, s.e.UseFace(in["id"], i)
+		defer p.Close()
+		b, err := io.ReadAll(io.LimitReader(p, 5<<20))
+		if err != nil {
+			return nil, err
+		}
+		return 1, s.e.AddFace(r.FormValue("id"), r.FormValue("color"), f, b)
+	})
+	mux.HandleFunc("/api/original", func(w http.ResponseWriter, r *http.Request) {
+		b, err := s.e.Original(r.URL.Query().Get("path"))
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		if isPicture(r.URL.Query().Get("path"), b) {
+			w.Header().Set("Content-Type", http.DetectContentType(b))
+		}
+		w.Write(b)
 	})
 	post("/api/import", func(r *http.Request, _ map[string]string) (any, error) {
 		mr, err := r.MultipartReader()
@@ -333,6 +362,12 @@ func (s *server) routes() http.Handler {
 		return map[string]string{"path": p}, err
 	})
 	post("/api/game", func(_ *http.Request, in map[string]string) (any, error) { return 1, s.e.SetGame(in["path"]) })
+	post("/api/quiet", func(_ *http.Request, in map[string]string) (any, error) {
+		s.e.mu.Lock()
+		defer s.e.mu.Unlock()
+		s.e.st.Quiet = in["on"] == "1"
+		return 1, s.e.save()
+	})
 	post("/api/play", func(_ *http.Request, _ map[string]string) (any, error) {
 		return 1, openPath("steam://rungameid/291550")
 	})
@@ -369,15 +404,17 @@ func (s *server) routes() http.Handler {
 
 type modView struct {
 	*Mod
-	Kind    string `json:"kind"`
-	Layout  bool   `json:"layout"`
-	On      bool   `json:"on"`
-	Applied bool   `json:"applied"`
-	Stars   []star `json:"stars"`
+	Kind    string   `json:"kind"`
+	Layout  bool     `json:"layout"`
+	On      bool     `json:"on"`
+	Applied bool     `json:"applied"`
+	Stars   []star   `json:"stars"`
+	Parts   []string `json:"parts"`
 }
 type star struct {
 	Path string `json:"path"`
 	N    int    `json:"n"`
+	Part string `json:"part"`
 }
 
 func (s *server) state() any {
@@ -386,15 +423,15 @@ func (s *server) state() any {
 	defer e.mu.Unlock()
 	ms := []modView{}
 	for _, m := range e.mods {
-		v := modView{Mod: m, Kind: m.kind(), Layout: m.layout(), On: has(e.st.Order, m.ID), Applied: has(e.st.Applied, m.ID), Stars: []star{}}
+		v := modView{Mod: m, Kind: m.kind(), Layout: m.layout(), On: has(e.st.Order, m.ID), Applied: has(e.st.Applied, m.ID), Stars: []star{}, Parts: m.parts()}
 		for _, p := range m.Patches {
-			v.Stars = append(v.Stars, star{p.Path, p.Shapes})
+			v.Stars = append(v.Stars, star{p.Path, p.Shapes, partOf(p.Path)})
 		}
 		for _, p := range m.Files {
-			v.Stars = append(v.Stars, star{p, 1})
+			v.Stars = append(v.Stars, star{p, 1, partOf(p)})
 		}
 		for _, x := range m.Stages {
-			v.Stars = append(v.Stars, star{"Stage: " + x.Name, 1})
+			v.Stars = append(v.Stars, star{"Stage: " + x.Name, 1, "Maps"})
 		}
 		ms = append(ms, v)
 	}
@@ -417,6 +454,6 @@ func (s *server) state() any {
 	if changes == 0 && (updated || e.st.Partial) {
 		changes = 1
 	}
-	return map[string]any{"version": version, "game": e.st.Game, "mods": ms, "meets": mt, "order": e.st.Order,
+	return map[string]any{"version": version, "game": e.st.Game, "mods": ms, "meets": mt, "order": e.st.Order, "partOrder": partOrder, "quiet": e.st.Quiet,
 		"changes": changes, "updated": updated, "installed": len(e.st.Installed), "applied": len(e.st.Applied)}
 }

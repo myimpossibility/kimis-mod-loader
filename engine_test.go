@@ -522,7 +522,7 @@ func TestFaces(t *testing.T) {
 	if e.SetFaces(id, "", "", []Face{f}, [][]byte{[]byte("MZ this is not a picture")}) == nil {
 		t.Fatal("took a non-picture")
 	}
-	if err := e.UseFace(id, 1); err != nil || e.mods[id].Faces[0].File != "faces/1.webp" {
+	if err := e.AddFace(id, "", Face{Name: "y", W: 480, H: 300, N: 1, Cols: 1, FPS: 1}, w(2)); err != nil || e.mods[id].Faces[0].Name != "y" {
 		t.Fatal(err)
 	}
 	if e.st.Partial || len(diff(before, snap(t, g))) > 0 {
@@ -536,7 +536,7 @@ func TestFaces(t *testing.T) {
 	id2 := add(t, p, dropped{"a.kmod", pk})
 	m := p.mods[id2]
 	got, _ := os.ReadFile(filepath.Join(m.dir, "faces", "0.webp"))
-	if len(m.Faces) != 2 || !m.Faced || !bytes.Equal(got, w(2)) {
+	if len(m.Faces) != 3 || !m.Faced || !bytes.Equal(got, w(2)) {
 		t.Fatal("faces did not travel", m.Faces)
 	}
 }
@@ -640,5 +640,25 @@ func TestColors(t *testing.T) {
 	// still refuses a muddle
 	if _, _, err := e.Import([]dropped{{"X/SFX_1.swf", out(t, "Red/SFX_1.swf")}, {"X/SFX_1 (Blue).swf", out(t, "Cyan/SFX_1.swf")}, {"X/Gfx_Weapons_Sets.swf", out(t, "Red/Gfx_Weapons_Sets.swf")}}); err == nil {
 		t.Fatal("took a muddle")
+	}
+}
+
+func TestParts(t *testing.T) {
+	for p, want := range map[string]string{"SFX_1.swf": "Dashes", "SFX_HitReacts.swf": "Hit animations", "bones/Bones_Ahsoka.swf": "Dodges & chasedodges", "Gfx_Weapons_Sets.swf": "Weapons",
+		"bones/Bones_Sword.swf": "Weapons", "SFX_KO.swf": "KO effects", "SFX_Pistols.swf": "Signatures", "Gfx_Egyptian.swf": "Skins", "mapArt/Brawlhaven/x.png": "Maps", "Dynamic.swz": "Maps", "UI_1.swf": "Menus"} {
+		if g := partOf(p); g != want {
+			t.Error(p, g, want)
+		}
+	}
+	e, _ := setup(t)
+	id := add(t, e, rwb(t)...)
+	if g := strings.Join(e.mods[id].parts(), "|"); g != "Dashes|Weapons|Maps" {
+		t.Fatal(g)
+	}
+	if b, err := e.Original("SFX_1.swf"); err != nil || !bytes.Equal(b, must(t, "Brawlhalla/SFX_1.swf")) {
+		t.Fatal(err)
+	}
+	if _, err := e.Original("../state.json"); err == nil {
+		t.Fatal("read outside the game")
 	}
 }

@@ -94,6 +94,19 @@ function constellation(id, stars, ring) {
 
 /* ---------------- my mods ---------------- */
 
+let part = "All";
+const listed = l => l.map((p, i) => i ? p.toLowerCase().replace("ko ", "KO ") : p).join(", ");
+/* Buttons that narrow either view to one kind of mod. */
+function drawFilter() {
+  const from = view === "sky" ? st.mods : cat?.mods || [], n = p => from.filter(m => m.parts?.includes(p)).length;
+  const have = (st.partOrder || []).filter(n);
+  if (part !== "All" && !have.includes(part)) part = "All";
+  $("filter").hidden = from.length < 2 || have.length < 2;
+  $("filter").replaceChildren(...["All", ...have].map(p => {
+    const b = el("button", { onclick: () => { part = p; drawFilter(); view === "sky" ? drawSky() : drawCat(); $("filter").querySelector("[aria-pressed=true]")?.focus(); } }, p, el("small", { textContent: p === "All" ? from.length : n(p) }));
+    b.setAttribute("aria-pressed", p === part); return b;
+  }));
+}
 const mod = id => st.mods.find(m => m.id === id);
 const flip = guard(async m => { await api("toggle", { id: m.id, on: m.on ? "0" : "1" }); await load(); });
 const toggle = m => {
@@ -151,21 +164,29 @@ async function makeAll() {
 function drawSky() {
   const f = $("field"), focus = document.activeElement?.closest?.(".mod")?.dataset.id, was = document.activeElement?.className;
   document.querySelector("#sky .empty")?.remove();
-  f.replaceChildren(...st.mods.map(m => {
+  const tile = m => {
     const pick = el("button", { className: "pick", onclick: () => choose(m.id === sel ? null : m.id) });
     const face = faceOf(m, () => m.on || m.id === sel || pick.matches(":hover,:focus-visible"));
     pick.append(constellation(m.id, m.stars, true));
     face ? pick.append(face) : !m.faced && making && pick.append(el("span", { className: "wait", textContent: "Drawing its face…" }));
     pick.setAttribute("aria-label", "Details of " + m.name);
     const over = m.on && loses(m.id).length;
-    const sub = el("div", { className: "sub" }, m.colors ? `${m.color}, 1 of ${m.colors.length} colors` : `${m.kind}, ${many(m.stars.length, "file")}`);
+    const sub = el("div", { className: "sub" }, m.colors ? `${m.color}, 1 of ${m.colors.length} colors` : m.parts.length > 1 ? listed(m.parts) : many(m.stars.length, "file"));
     if (over) sub.append(", ", el("em", { textContent: "partly covered" }));
     const d = el("div", { className: "mod" + (m.on ? " on" : "") + (m.id === sel ? " sel" : "") },
       pick, el("div", { className: "tag" }, el("b", { textContent: m.name, title: m.name }), toggle(m)), sub);
     d.dataset.id = m.id;
     d.style.setProperty("--dy", Math.round(rng(m.id + "y")() * 26) + "px");
     return d;
-  }));
+  };
+  /* Sorted by what they are: sets of several kinds first, then each kind. */
+  const group = (own, name) => { const g = el("div", { className: "group" }, name && el("h2", { textContent: name }), el("div", { className: "mods" }, ...own.map(tile))); g.style.setProperty("--n", name ? own.length : 99); return g; };
+  const shown = st.mods.filter(m => part === "All" || m.parts.includes(part)), kids = [];
+  if (part === "All") for (const p of ["Full sets", ...st.partOrder]) {
+    const own = shown.filter(m => p === "Full sets" ? m.parts.length > 1 : m.parts.length === 1 && m.parts[0] === p);
+    if (own.length) kids.push(group(own, p));
+  } else if (shown.length) kids.push(group(shown));
+  f.replaceChildren(...kids);
   if (focus) f.querySelector(`[data-id="${CSS.escape(focus)}"] .${was === "sw" ? "sw" : "pick"}`)?.focus();
   if (!st.mods.length) {
     $("sky").append(el("div", { className: "empty" }, lone(),
@@ -181,8 +202,8 @@ function lone() {
   return s;
 }
 
-/* Lines between mods that share a game file. Red where one covers the other;
-   white, for the chosen mod only, where both fit. */
+/* Lines from the chosen mod to others that share a game file with it. Red
+   where one covers the other, white where both fit. */
 function links() {
   const svg = $("links"), box = $("sky");
   svg.replaceChildren();
@@ -198,13 +219,13 @@ function links() {
   };
   for (const x of st.meets) {
     const mine = x.a === sel || x.b === sel;
-    if (!x.count && !mine) continue;
+    if (!mine) continue;
     const p = at(x.a, x.path), q = at(x.b, x.path);
     if (!p || !q) continue;
     const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2 - 34;
     svg.append(S("path", {
       d: `M${p} Q${mx} ${my} ${q}`, fill: "none", stroke: x.count ? "#ff2e3e" : "#fff",
-      "stroke-opacity": sel && !mine ? .25 : .8, "stroke-width": 1, "stroke-dasharray": x.count ? "none" : "2 6",
+      "stroke-opacity": .8, "stroke-width": 1, "stroke-dasharray": x.count ? "none" : "2 6",
     }));
   }
 }
@@ -219,8 +240,7 @@ function drawPanel() {
     el("p", { className: "by", textContent: [m.author && "By " + m.author, m.modVersion && "version " + m.modVersion].filter(Boolean).join(", ") || "\u00a0" })];
   const face = faceOf(m);
   if (face) {
-    const n = m.faces.length + (m.preview ? 1 : 0);
-    const b = el("button", { className: "facebtn", onclick: () => showcase(m, 0) }, face, el("span", { textContent: n > 1 ? `Open showcase, ${n} scenes` : "Open showcase" }));
+    const b = el("button", { className: "facebtn", onclick: () => openShowcase(m) }, face, el("span", { textContent: "Open showcase" }));
     kids.push(b);
   }
   if (m.colors) kids.push(el("div", { className: "wears" }, el("span", { textContent: m.color }), swatches(m.name, m.colors, m.color, c => paint1(m, c))));
@@ -241,8 +261,15 @@ function drawPanel() {
         x.count && !wins && el("button", { className: "quiet", textContent: "Show this one instead", onclick: guard(async () => { await api("toggle", { id: m.id, on: "1" }); await load(); }) })));
     }
   }
-  kids.push(el("h3", { textContent: "Changes in the game" }),
-    el("ul", {}, ...m.stars.map(s => el("li", {}, el("span", { textContent: short(s.path), title: s.path }), el("span", { textContent: s.path.endsWith(".swf") ? many(s.n, "shape") : "" })))));
+  kids.push(el("h3", { textContent: "What it changes" }));
+  for (const part of m.parts) {
+    const own = m.stars.filter(s => s.part === part);
+    kids.push(el("div", { className: "part" }, el("b", { textContent: part }), ...own.map(s => {
+      const name = el("span", { textContent: short(s.path) }), n = el("span", { textContent: s.path.endsWith(".swf") ? many(s.n, "shape") : "" });
+      return s.path.startsWith("Stage: ") ? el("div", { className: "file" }, name, n)
+        : el("button", { className: "file", title: "Preview " + s.path, onclick: () => openShowcase(m, s.path) }, name, n);
+    })));
+  }
   kids.push(el("div", { className: "acts" },
     el("button", { className: "quiet", textContent: "Share", onclick: () => share(m) }),
     el("button", { className: "quiet", textContent: "Delete", onclick: () => m.applied
@@ -252,36 +279,6 @@ function drawPanel() {
   p.replaceChildren(...kids);
 }
 
-/* ---------------- showcase ---------------- */
-
-function showcase(m, i) {
-  const box = $("show"), scenes = [];
-  if (m.preview) scenes.push({ name: "Picture", make: () => faceOf(m) });
-  m.faces.forEach((f, k) => scenes.push({ name: f.name, k, make: w => clipOf(m, k, w) }));
-  const stage = el("div", { className: "stage" }), cap = el("p", { className: "cap" }), strip = el("div", { className: "strip" });
-  const use = el("button", { className: "line", textContent: "Use as its face" });
-  const go = n => {
-    i = (n + scenes.length) % scenes.length;
-    const s = scenes[i];
-    stage.replaceChildren(s.make());
-    cap.textContent = s.name;
-    [...strip.children].forEach((b, k) => b.setAttribute("aria-pressed", k === i));
-    use.hidden = !i;
-    use.onclick = guard(async () => { await api("useface", { id: m.id, i: String(s.k) }); await load(); showcase(mod(m.id), 0); });
-  };
-  scenes.forEach((s, k) => { const b = el("button", { onclick: () => go(k) }, s.make(() => b.matches(":hover"))); b.setAttribute("aria-label", s.name); strip.append(b); });
-  const arrow = (d, t, c) => { const b = el("button", { className: "arrow", textContent: c, onclick: () => go(i + d) }); b.setAttribute("aria-label", t); return b; };
-  const one = scenes.length < 2;
-  box.replaceChildren(
-    el("div", { className: "head" }, el("div", {}, el("h2", { textContent: m.name }), m.author && el("p", { textContent: "By " + m.author })), el("button", { className: "line", textContent: "Close", onclick: () => box.close() })),
-    el("div", { className: "mid" }, !one && arrow(-1, "Previous scene", "\u2190"), stage, !one && arrow(1, "Next scene", "\u2192")),
-    el("div", { className: "under" }, cap, use), one ? "" : strip,
-    m.colors ? el("div", { className: "wears mid" }, swatches(m.name, m.colors, m.color, async c => { const at = i; await paint1(m, c); showcase(mod(m.id), at); $("show").querySelector("[aria-checked=true]")?.focus(); })) : "");
-  box.onkeydown = e => { if (e.key === "ArrowLeft") go(i - 1); if (e.key === "ArrowRight") go(i + 1); };
-  if (!box.open) box.showModal();
-  go(i);
-}
-
 /* ---------------- the bottom edge ---------------- */
 
 function drawFoot() {
@@ -289,6 +286,7 @@ function drawFoot() {
   document.querySelector("footer").classList.toggle("lit", n > 0 && !!st.game);
   $("apply").disabled = !n || !st.game;
   $("apply").textContent = !n ? (st.applied ? "Up to date" : "Nothing to apply") : st.updated ? "Put mods back" : n === 1 ? "Apply" : `Apply ${n} changes`;
+  $("sound").textContent = st.quiet ? "Sound off" : "Sound on";
   $("clean").hidden = !st.installed; $("play").hidden = !st.game;
   if (!st.game) s.replaceChildren(el("b", { textContent: "Brawlhalla was not found" }), el("button", { className: "quiet", textContent: "Choose its folder", onclick: folder }));
   else if (st.updated) s.replaceChildren(el("b", { textContent: "Brawlhalla has updated" }), "The update replaced some of your mods.");
@@ -302,7 +300,7 @@ function folder() {
 async function load() {
   st = await api("state");
   if (sel && !mod(sel)) sel = null;
-  drawPanel(); drawSky(); drawFoot();
+  drawFilter(); drawPanel(); drawSky(); drawFoot();
   if (view === "cat") drawCat();
   makeAll();
 }
@@ -313,10 +311,10 @@ async function show(v) {
   view = v;
   $("sky").hidden = v !== "sky"; $("cat").hidden = v !== "cat";
   for (const [b, k] of [["tabSky", "sky"], ["tabCat", "cat"]]) v === k ? $(b).setAttribute("aria-current", "page") : $(b).removeAttribute("aria-current");
-  drawPanel(); links();
+  part = "All"; drawFilter(); drawPanel(); if (v === "sky") drawSky();
   if (v !== "cat") return;
   if (!cat) $("cat").replaceChildren(el("div", { className: "empty" }, el("p", { textContent: "Looking for mods…" })));
-  try { cat = await api("catalogue"); drawCat(); }
+  try { cat = await api("catalogue"); drawFilter(); drawCat(); }
   catch (e) {
     cat = null;
     $("cat").replaceChildren(el("div", { className: "empty" }, el("h2", { textContent: "The catalogue did not open" }), el("p", { textContent: e.message }), el("button", { className: "line", textContent: "Try again", onclick: () => show("cat") })));
@@ -328,7 +326,7 @@ function drawCat() {
     $("cat").replaceChildren(el("div", { className: "empty" }, lone(), el("h2", { textContent: "Nothing published yet" }), el("p", { textContent: "New mods will appear here. You can still add a mod from a file." })));
     return;
   }
-  $("cat").replaceChildren(el("div", { className: "list" }, ...cat.mods.map(l => {
+  $("cat").replaceChildren(el("div", { className: "list" }, ...cat.mods.filter(l => part === "All" || l.parts?.includes(part)).map(l => {
     const have = mod(l.id), old = have && have.modVersion !== l.version;
     const pic = el("div", { className: "pic" });
     const fallback = () => pic.replaceChildren(constellation(l.id, Array.from({ length: Math.max(1, l.files) }, (_, i) => ({ path: "" + i, n: 8 + i * 9 }))));
@@ -345,7 +343,7 @@ function drawCat() {
       })) });
     btn.setAttribute("aria-label", `${btn.textContent}: ${l.name}`);
     const card = el("article", { className: "card" }, pic, el("div", { className: "row" },
-      el("div", {}, el("b", { textContent: l.name }), el("small", { textContent: [l.author && "By " + l.author, l.kind, size(l.size)].filter(Boolean).join(", ") })), btn),
+      el("div", {}, el("b", { textContent: l.name }), el("small", { textContent: [l.author && "By " + l.author, l.parts?.length ? listed(l.parts) : l.kind, size(l.size)].filter(Boolean).join(", ") })), btn),
       l.colors && el("div", { className: "wears" }, swatches(l.name, l.colors, wear, guard(async c => {
         l.want = c;
         if (have) { await api("color", { id: l.id, color: c }); await load(); } else drawCat();
@@ -432,7 +430,11 @@ const apply = clean => guard(() => working(clean ? "Putting the game's own files
   try { r = await api("apply", clean ? { clean: "1" } : {}); } finally { await load(); }
   say([...r.failed, ...r.notes]);
 }));
-$("apply").onclick = apply(false);
+/* The sound that goes with Apply. */
+const wow = new Audio("apply.mp3");
+wow.preload = "auto"; wow.volume = .7;
+$("apply").onclick = () => { if (!st.quiet) { wow.currentTime = 0; wow.play().catch(() => { }); } apply(false)(); };
+$("sound").onclick = guard(async () => { if (!st.quiet) wow.pause(); await api("quiet", { on: st.quiet ? "0" : "1" }); await load(); });
 $("clean").onclick = () => ask("Take all mods out?", "Every file goes back to how it was before the loader changed it. Your mods stay here, so you can apply them again later.", "Take them out", () => { apply(true)(); });
 $("play").onclick = guard(() => api("play", {}));
 $("tabSky").onclick = () => show("sky");

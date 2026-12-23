@@ -39,6 +39,7 @@ type State struct {
 	Wore      map[string]string     `json:"wore,omitempty"`   // and which one is in the game
 	Installed map[string]*Installed `json:"installed"`
 	Catalogue string                `json:"catalogue,omitempty"`
+	Quiet     bool                  `json:"quiet,omitempty"` // no sound on Apply
 }
 type Engine struct {
 	mu   sync.Mutex
