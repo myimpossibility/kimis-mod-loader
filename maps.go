@@ -240,6 +240,9 @@ func (e *Engine) packArt(id, mapName, name string) string {
 
 // cards builds every stage card across the packs, merging identical art.
 func (e *Engine) cards() ([]MapCard, error) {
+	if len(e.st.MapPacks) == 0 {
+		return nil, nil
+	}
 	idx, err := e.stageIndex()
 	if err != nil {
 		return nil, err

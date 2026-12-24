@@ -264,3 +264,6 @@ header .quiet{margin-right:-18px}
 .mapfoot .alsoin{flex-basis:100%;font-size:12px;color:var(--soft);order:3}
 .mapfoot .acts{display:flex;align-items:center;gap:12px;border:0;padding:0;min-height:0}
 .mapfoot .have{color:var(--red);font-weight:500}
+
+.err.mid{text-align:center;margin:10px 0}
+#maps .lead{margin:10px 2px}

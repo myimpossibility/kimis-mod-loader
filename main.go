@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.8.0"
+const version = "0.8.1"
 
 const mainName = "KimisModLoader"
 
@@ -320,7 +320,12 @@ func (s *server) routes() http.Handler {
 	})
 	mux.HandleFunc("/api/maps", func(w http.ResponseWriter, r *http.Request) {
 		c, err := s.e.cards()
-		reply(w, map[string]any{"cards": c, "packs": s.e.st.MapPacks}, err)
+		out := map[string]any{"packs": s.e.st.MapPacks, "cards": c}
+		if err != nil {
+			out["cards"] = []MapCard{}
+			out["error"] = sentence(err.Error())
+		}
+		reply(w, out, nil)
 	})
 	mux.HandleFunc("/api/mapart", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

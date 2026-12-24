@@ -8,21 +8,27 @@ const packNameOf = id => (mapsData?.packs || []).find(p => p.id === id)?.name ||
 
 async function drawMaps() {
   const box = $("maps");
-  const d = mapsData || (mapsData = await working("Reading the stages…", () => api("maps")));
+  let d;
+  try { d = mapsData || (mapsData = await api("maps")); }
+  catch (e) { d = { packs: [], cards: [], error: e.message }; }
+  d.packs = d.packs || []; d.cards = d.cards || [];
   if (!d.packs.length) {
     box.replaceChildren(el("div", { className: "empty" }, lone(),
       el("h2", { textContent: "No map packs yet" }),
       el("p", { textContent: "Add a pack of map art — a zip of stage folders and backgrounds — and each stage shows up here, ready to switch on." }),
+      d.error ? el("p", { className: "err mid", textContent: d.error }) : "",
       el("button", { className: "go", textContent: "Add a map pack", onclick: addMapPack })));
     return;
   }
   const kids = [el("div", { className: "shead" }, el("h2", { textContent: "Map packs" }),
     el("button", { className: "go", textContent: "Add a pack", onclick: addMapPack }))];
+  if (d.error) kids.push(el("p", { className: "err", textContent: d.error }));
   for (const pk of d.packs) {
     const mine = d.cards.filter(c => c.pack === pk.id);
     kids.push(el("h3", { className: "packname", textContent: pk.name }, el("small", { textContent: many(mine.length, "stage") })));
     const grid = el("div", { className: "mapgrid" });
     for (const c of mine) grid.append(mapCard(c));
+    if (!mine.length) grid.append(el("p", { className: "lead", textContent: d.error || "None of this pack’s stages matched your game." }));
     kids.push(grid);
   }
   box.replaceChildren(...kids);
