@@ -26,11 +26,13 @@ Go 1.22 or newer, no other dependencies. The icon and version come from `rsrc_wi
 | `link.go` | `kimismods://get/<id>?color=<name>` links from websites; catalogue mods only |
 | `update.go` | telling the player about a newer version |
 | `watch.go` | noticing game updates, putting mods back |
+| `maps.go` | map mod packs: read each stage's layout from Dynamic.swz, preview, switch |
 | `parts.go` | what each game file is called: SFX_1 is Dashes, and so on |
 | `ui/showcase.js` | every animation in a mod, file by file, beside the original |
 | `face.go` | keeping the pictures a mod is shown by |
 | `ui/faces.js` | drawing those pictures from the mod's own art, and playing them |
 | `ui/loadouts.js` | the Loadouts tab, settings, and the update dialog |
+| `ui/maps.js` | the Maps tab: packs, canvas-composited stage previews, switch |
 | `ui/reader.js` | the reading half of KIS's `core.js`, copied |
 | `ui/` | the interface |
 

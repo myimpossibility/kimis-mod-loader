@@ -4,10 +4,13 @@ package main
 // and a window onto it.
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"mime"
@@ -22,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.7.2"
+const version = "0.8.0"
 
 const mainName = "KimisModLoader"
 
@@ -314,6 +317,51 @@ func (s *server) routes() http.Handler {
 	})
 	post("/api/loadout/delete", func(_ *http.Request, in map[string]string) (any, error) {
 		return 1, s.e.DeleteLoadout(in["name"])
+	})
+	mux.HandleFunc("/api/maps", func(w http.ResponseWriter, r *http.Request) {
+		c, err := s.e.cards()
+		reply(w, map[string]any{"cards": c, "packs": s.e.st.MapPacks}, err)
+	})
+	mux.HandleFunc("/api/mapart", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		p := s.e.packArt(q.Get("pack"), q.Get("map"), q.Get("file"))
+		if p == "" {
+			w.WriteHeader(404)
+			return
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			w.WriteHeader(404)
+			return
+		}
+		w.Header().Set("Content-Type", http.DetectContentType(b))
+		w.Header().Set("Cache-Control", "max-age=86400")
+		w.Write(b)
+	})
+	post("/api/mapapply", func(_ *http.Request, in map[string]string) (any, error) {
+		return 1, s.e.ApplyStage(in["map"], in["pack"])
+	})
+	post("/api/maprestore", func(_ *http.Request, in map[string]string) (any, error) {
+		return 1, s.e.RestoreStage(in["map"])
+	})
+	mux.HandleFunc("/api/mappack", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			w.WriteHeader(405)
+			return
+		}
+		b, err := io.ReadAll(io.LimitReader(r.Body, maxTotal))
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+		if err != nil {
+			reply(w, nil, errors.New("that file is not a zip"))
+			return
+		}
+		name := r.URL.Query().Get("name")
+		pk, err := s.e.ImportMapPack(zr, name)
+		reply(w, pk, err)
 	})
 	post("/api/restore", func(_ *http.Request, _ map[string]string) (any, error) { return s.e.Restore() })
 	post("/api/setfaces", func(r *http.Request, _ map[string]string) (any, error) {

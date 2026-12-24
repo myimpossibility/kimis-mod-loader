@@ -43,6 +43,8 @@ type State struct {
 	Off       map[string][]string   `json:"off,omitempty"`     // parts of a mod that are left out
 	WoreOff   map[string][]string   `json:"woreOff,omitempty"` // and which were, at the last Apply
 	Loadouts  []Loadout             `json:"loadouts,omitempty"`
+	MapPacks  []MapPack             `json:"mapPacks,omitempty"`
+	Stages2   map[string]string     `json:"stages2,omitempty"` // which pack art is in each stage now
 }
 type Engine struct {
 	mu   sync.Mutex

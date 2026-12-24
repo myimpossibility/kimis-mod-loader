@@ -98,7 +98,7 @@ let part = "All";
 const listed = l => l.map((p, i) => i ? p.toLowerCase().replace("ko ", "KO ") : p).join(", ");
 /* Buttons that narrow either view to one kind of mod. */
 function drawFilter() {
-  if (view === "sets") { $("filter").hidden = true; return; }
+  if (view === "sets" || view === "maps") { $("filter").hidden = true; return; }
   const from = view === "sky" ? st.mods : cat?.mods || [], n = p => from.filter(m => m.parts?.includes(p)).length;
   // the main kinds always have their place; the rest appear when there is one
   const have = (st.partOrder || []).filter((p, i) => i < 5 || p === "Maps" || n(p));
@@ -317,9 +317,9 @@ async function load() {
 
 async function show(v) {
   view = v;
-  $("sky").hidden = v !== "sky"; $("sets").hidden = v !== "sets"; $("cat").hidden = v !== "cat";
-  for (const [b, k] of [["tabSky", "sky"], ["tabSets", "sets"], ["tabCat", "cat"]]) v === k ? $(b).setAttribute("aria-current", "page") : $(b).removeAttribute("aria-current");
-  part = "All"; drawFilter(); drawPanel(); if (v === "sky") drawSky(); if (v === "sets") drawSets();
+  $("sky").hidden = v !== "sky"; $("sets").hidden = v !== "sets"; $("maps").hidden = v !== "maps"; $("cat").hidden = v !== "cat";
+  for (const [b, k] of [["tabSky", "sky"], ["tabSets", "sets"], ["tabMaps", "maps"], ["tabCat", "cat"]]) v === k ? $(b).setAttribute("aria-current", "page") : $(b).removeAttribute("aria-current");
+  part = "All"; drawFilter(); drawPanel(); if (v === "sky") drawSky(); if (v === "sets") drawSets(); if (v === "maps") drawMaps();
   if (v !== "cat") return;
   if (!cat) $("cat").replaceChildren(el("div", { className: "empty" }, el("p", { textContent: "Looking for mods…" })));
   try { cat = await api("catalogue"); drawFilter(); drawCat(); }
@@ -511,6 +511,7 @@ $("play").onclick = guard(async () => {
 });
 $("tabSky").onclick = () => show("sky");
 $("tabSets").onclick = () => show("sets");
+$("tabMaps").onclick = () => show("maps");
 $("prefs").onclick = prefs;
 $("tabCat").onclick = () => show("cat");
 addEventListener("keydown", e => { if (e.key === "Escape" && !$("dlg").open && sel) choose(null); });
